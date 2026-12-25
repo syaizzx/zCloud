@@ -21,11 +21,12 @@ services:
       retries: 10
       start_period: 10s
 
-  web:
-    build: .
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
     restart: unless-stopped
     init: true
-    read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     mem_limit: 256m
@@ -34,14 +35,39 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      PORT: "3000"
-      DATABASE_URL: "postgresql://${POSTGRES_USER:-zcloud}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-zcloud}?schema=public"
+      API_PORT: "4000"
+      API_HOST: "0.0.0.0"
       NODE_ENV: "${NODE_ENV:-production}"
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-zcloud}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-zcloud}?schema=public"
     networks:
       - default
       - internal
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/healthz',{signal:AbortSignal.timeout(2000)}).then(r=>{if(!r.ok) process.exitCode=1}).catch(()=>{process.exitCode=1})"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/healthz',{signal:AbortSignal.timeout(2000)}).then(r=>{if(!r.ok) process.exitCode=1}).catch(()=>{process.exitCode=1})"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    restart: unless-stopped
+    init: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 384m
+    pids_limit: 128
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      PORT: "3000"
+      NODE_ENV: "${NODE_ENV:-production}"
+      API_INTERNAL_URL: "http://api:4000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/',{signal:AbortSignal.timeout(2000)}).then(r=>{if(!r.ok) process.exitCode=1}).catch(()=>{process.exitCode=1})"]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -51,11 +77,13 @@ services:
     image: caddy:2.10.2-alpine
     restart: unless-stopped
     depends_on:
+      api:
+        condition: service_healthy
       web:
         condition: service_healthy
     environment:
       ZCLOUD_SITE: "${ZCLOUD_SITE:-:80}"
-      NO_PROXY: "web,localhost,127.0.0.1,${NO_PROXY:-}"
+      NO_PROXY: "web,api,localhost,127.0.0.1,${NO_PROXY:-}"
     ports:
       - "${ZCLOUD_BIND:-127.0.0.1}:${ZCLOUD_HTTP_PORT:-3000}:80"
     volumes:

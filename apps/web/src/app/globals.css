@@ -1,0 +1,28 @@
+@import "tailwindcss";
+
+:root {
+  --navy: #020a22;
+  --ink: #0b1430;
+  --paper: #f5f8ff;
+  --blue: #1948c8;
+  --blue-bright: #2f8cf0;
+}
+
+@layer base {
+  body {
+    background-color: var(--paper);
+    color: var(--ink);
+    font-family: var(--font-inter), system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  em.editorial {
+    font-family: var(--font-instrument-serif), Georgia, serif;
+    font-style: italic;
+    font-weight: 400;
+  }
+}
+
+.font-mono-code {
+  font-family: var(--font-jetbrains-mono), ui-monospace, Menlo, monospace;
+}

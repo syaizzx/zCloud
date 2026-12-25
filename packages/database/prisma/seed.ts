@@ -77,7 +77,7 @@ async function main() {
 }
 
 main()
-  .catch(error => {
+  .catch((error: unknown) => {
     console.error('Seed gagal:', error);
     process.exitCode = 1;
   })

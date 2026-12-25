@@ -128,11 +128,10 @@ if ! grep -q '^POSTGRES_PASSWORD=' "$env_file"; then
 fi
 
 if [[ "$source_dir" != "$install_dir" ]]; then
-  install -m 0644 "$source_dir"/{Dockerfile,.dockerignore,compose.yml,compose.https.yml,package.json,server.mjs} "$install_dir/"
-  install -d "$install_dir/lib" "$install_dir/prisma" "$install_dir/web"
-  install -m 0644 "$source_dir"/lib/*.mjs "$install_dir/lib/"
-  install -m 0644 "$source_dir"/prisma/{schema.prisma,seed.mjs} "$install_dir/prisma/"
-  install -m 0644 "$source_dir"/web/{index.html,account.html,dashboard.html,billing.html,style.css,app.css,landing.js,account.js,dashboard.js,billing.js,plans.mjs} "$install_dir/web/"
+  install -m 0644 "$source_dir"/{.dockerignore,compose.yml,compose.https.yml,package.json,pnpm-workspace.yaml,tsconfig.base.json} "$install_dir/"
+  rm -rf "$install_dir/apps" "$install_dir/packages"
+  cp -r "$source_dir/apps" "$install_dir/apps"
+  cp -r "$source_dir/packages" "$install_dir/packages"
   install -D -m 0644 "$source_dir/infra/Caddyfile" "$install_dir/infra/Caddyfile"
 fi
 
@@ -149,12 +148,12 @@ else
   curl_args+=(--resolve "$site:443:127.0.0.1")
 fi
 
-"${compose[@]}" up --build -d --wait --wait-timeout 60 postgres
-"${compose[@]}" run --rm --no-deps --entrypoint sh web -c "npx prisma db push --skip-generate && node prisma/seed.mjs"
-"${compose[@]}" up --build -d --wait --wait-timeout 60
+"${compose[@]}" up --build -d --wait --wait-timeout 90 postgres
+"${compose[@]}" run --rm --no-deps --entrypoint sh api -c "pnpm --filter @zcloud/database db:push -- --skip-generate && pnpm --filter @zcloud/database db:seed"
+"${compose[@]}" up --build -d --wait --wait-timeout 90
 for ((attempt=1; attempt<=20; attempt++)); do
   if result=$(curl -fsS --noproxy '*' --connect-timeout 2 --max-time 3 "${curl_args[@]}" "$url/healthz" 2>/dev/null) &&
-      [[ "$result" == *'"service":"zcloud-web"'* ]]; then
+      [[ "$result" == *'"service":"zcloud-api"'* ]]; then
     printf '\nzCloud berjalan di %s\nFolder deployment: %s\n' "$url" "$install_dir"
     if [[ "$site" == :80 && "$bind" == 0.0.0.0 ]]; then
       printf 'Akses publik: gunakan alamat IPv4 publik VPS dengan port %s.\n' "$current_port"

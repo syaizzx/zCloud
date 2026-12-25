@@ -1,6 +1,6 @@
-// zCloud Web — Prisma Schema (PostgreSQL internal via Docker Compose)
-// Tahap 1 (aktif): User, Session, Plan
-// Tahap 2 (siap): TrialClaim, Order, Subscription, Invoice, Payment, Refund, WebhookEvent, AuditLog
+// zCloud — Prisma Schema (PostgreSQL internal via Docker Compose)
+// Tahap 1: User, Session, Plan
+// Tahap 2: TrialClaim, Order, Subscription, Invoice, Payment, Refund, WebhookEvent, AuditLog
 
 generator client {
   provider = "prisma-client-js"
@@ -97,7 +97,6 @@ model User {
 model Session {
   id         String    @id @default(cuid())
   userId     String
-  // Token acak hanya dikirim via cookie HttpOnly; database hanya menyimpan hash SHA-256.
   tokenHash  String    @unique
   ipAddress  String?
   userAgent  String?

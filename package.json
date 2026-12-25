@@ -1,22 +1,22 @@
 {
-  "name": "zcloud-web",
+  "name": "zcloud",
   "version": "0.1.0",
   "private": true,
-  "type": "module",
+  "packageManager": "pnpm@12.21.0",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "start": "node server.mjs",
-    "db:generate": "prisma generate",
-    "db:push": "prisma db push",
-    "db:migrate": "prisma migrate deploy",
-    "db:seed": "node prisma/seed.mjs"
-  },
-  "dependencies": {
-    "@prisma/client": "6.5.0"
+    "dev:api": "pnpm --filter @zcloud/api dev",
+    "dev:web": "pnpm --filter @zcloud/web dev",
+    "build": "pnpm --filter @zcloud/database db:generate && pnpm --filter @zcloud/database build && pnpm --filter @zcloud/api build && pnpm --filter @zcloud/web build",
+    "typecheck": "pnpm --filter @zcloud/database typecheck && pnpm --filter @zcloud/api typecheck && pnpm --filter @zcloud/web typecheck",
+    "db:generate": "pnpm --filter @zcloud/database db:generate",
+    "db:push": "pnpm --filter @zcloud/database db:push",
+    "db:migrate": "pnpm --filter @zcloud/database db:migrate",
+    "db:seed": "pnpm --filter @zcloud/database db:seed"
   },
   "devDependencies": {
-    "prisma": "6.5.0"
+    "typescript": "5.8.2"
   }
 }
