@@ -1,80 +1,748 @@
 <!doctype html>
 <html lang="id">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Hosting bot WhatsApp dengan satu sesi terisolasi per instance. Pilih paket Play, Starter, Medium, atau High.">
-  <title>zCloud — Hosting Bot WhatsApp</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
-  <script src="/hero.js" defer></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>zCloud — Managed WhatsApp Bot Hosting</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* zCloud — clarity-first editorial motion system, zero bloat */
+:root{
+  color-scheme:light;
+  --navy:#020a22;
+  --ink:#0b1430;
+  --paper:#fbfcff;
+  --blue:#2f8cf0;
+  --indigo:#3b37d6;
+  --cyan:#38bdf8;
+  --pink:#ff7ad9;
+  --mute:#616b85;
+  --line:#0b143018;
+  --white:#ffffff;
+  --black:#05080f;
+  --panel:#0e1320;
+  --sans:'Inter',system-ui,-apple-system,sans-serif;
+  --serif:'Instrument Serif',Georgia,serif;
+  --mono:'JetBrains Mono',ui-monospace,Menlo,monospace;
+  --ease:cubic-bezier(.16,1,.3,1);
+  --ease-soft:cubic-bezier(.22,1,.36,1);
+}
+
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth;background:var(--navy)}
+body{background:var(--paper);color:var(--ink);font:15px/1.6 var(--sans);overflow-x:clip;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit}
+em{font-family:var(--serif);font-style:italic;font-weight:400;font-size:1.14em;letter-spacing:-.01em}
+h1,h2,h3{font-weight:500;letter-spacing:-.035em;line-height:1.08;text-wrap:balance}
+h2{font-size:clamp(30px,5vw,54px)}
+:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+
+/* top scroll hairline */
+.progress{position:fixed;top:0;left:0;right:0;height:2px;z-index:80;pointer-events:none;background:linear-gradient(90deg,var(--blue),var(--cyan),var(--pink));transform-origin:left;transform:scaleX(0);opacity:.85}
+
+.wrap{width:100%;max-width:1080px;margin:auto;padding-left:max(18px,env(safe-area-inset-left,0px));padding-right:max(18px,env(safe-area-inset-right,0px))}
+section{padding-block:104px;position:relative;margin-top:-1px}
+.center{text-align:center}
+.sub{max-width:50ch;margin:16px auto 0;color:var(--mute);font-size:15px}
+
+/* buttons with clean tactile spring */
+.btn{
+  position:relative;display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  border:0;border-radius:99px;padding:11px 22px;font:500 13.5px var(--sans);cursor:pointer;
+  background:var(--white);color:var(--ink);
+  transition:transform .42s var(--ease),box-shadow .42s var(--ease),background .3s;
+  will-change:transform;
+}
+.btn:hover{box-shadow:0 12px 30px #0b143024}
+.btn:active{transform:scale(.97)}
+.btn.darkbtn{background:var(--ink);color:var(--white)}
+.btn.ghost{background:#ffffff14;color:var(--white);border:1px solid #ffffff1f}
+.btn.ghost:hover{background:#ffffff22}
+
+/* reveal: pure transform + opacity */
+.js .rv{opacity:0;transform:translate3d(0,26px,0);transition:opacity .95s var(--ease),transform .95s var(--ease);transition-delay:var(--d,0s);will-change:opacity,transform}
+.js .rv.in{opacity:1;transform:none}
+
+/* subtle specular glass sheen on interactive surfaces */
+.sheen{position:relative;overflow:hidden}
+.sheen::before{
+  content:'';position:absolute;inset:0;pointer-events:none;border-radius:inherit;
+  background:radial-gradient(360px circle at var(--mx,-200px) var(--my,-200px),var(--sheen-col,#3b82f614),transparent 65%);
+  opacity:0;transition:opacity .45s var(--ease);
+}
+.sheen:hover::before{opacity:1}
+
+/* ==================== 1. HERO ==================== */
+.hero{background:var(--navy);color:var(--white);padding:0;min-height:max(640px,min(100svh,64vw + 90px));overflow:hidden;display:flex}
+.hero canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.hero::after{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(180deg,#020a2230 0%,transparent 35%,#020a2266 76%,#020a22 100%)}
+.hero .wrap{position:relative;z-index:2;max-width:1240px;margin-block:0;display:flex;flex-direction:column;min-height:inherit}
+
+/* adaptive floating nav */
+.nav-bar{
+  position:fixed;top:14px;left:0;right:0;margin-inline:auto;z-index:60;
+  width:min(1204px,calc(100% - 28px));
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:8px 8px 8px 16px;border-radius:16px;
+  background:#07133648;border:1px solid #ffffff16;
+  backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+  color:var(--white);
+  transition:background .45s var(--ease),border-color .45s,box-shadow .45s,width .45s var(--ease);
+}
+.nav-bar.scrolled{
+  width:min(980px,calc(100% - 28px));
+  background:#050c22d4;border-color:#ffffff1f;
+  box-shadow:0 16px 44px #02081a52;
+}
+.logo{display:inline-flex;align-items:center;gap:9px;font-weight:500;font-size:17px;letter-spacing:-.025em}
+.logo i{width:24px;height:24px;border-radius:7px;background:var(--white);color:var(--ink);display:grid;place-items:center;font-style:normal;font-weight:600;font-size:13px;box-shadow:0 2px 10px #ffffff2e}
+.links{display:flex;gap:28px;font-size:13px;color:#d6dff5}
+.links a{position:relative;padding-block:4px;transition:color .25s}
+.links a:hover,.links a.active{color:var(--white)}
+.links a::after{content:'';position:absolute;left:0;right:0;bottom:-1px;height:1.5px;border-radius:2px;background:var(--white);transform:scaleX(0);transform-origin:center;transition:transform .35s var(--ease)}
+.links a.active::after,.links a:hover::after{transform:scaleX(1)}
+.navr{display:flex;align-items:center;gap:16px;font-size:13px}
+.navr .link-login{color:#d6dff5;transition:color .25s;background:none;border:0;cursor:pointer}
+.navr .link-login:hover{color:var(--white)}
+.navr .btn{padding:7px 16px;font-size:13px}
+
+.hmain{flex:1;position:relative;display:flex;flex-direction:column;justify-content:flex-end;padding-top:110px;padding-bottom:clamp(34px,6vh,68px);will-change:transform,opacity}
+h1{font-size:clamp(40px,5.6vw,72px);font-weight:400;line-height:1.05;letter-spacing:-.038em}
+h1 .l{display:block;white-space:nowrap}
+h1 em{font-size:1.12em;letter-spacing:-.015em;color:#e6f0ff}
+h1 u{text-decoration-thickness:1px;text-underline-offset:.14em;text-decoration-color:#ffffff66}
+.w{display:inline-block;opacity:0;animation:word .95s var(--ease) forwards;animation-delay:var(--d)}
+@keyframes word{from{opacity:0;filter:blur(10px);transform:translate3d(-12px,6px,0)}to{opacity:1;filter:none;transform:none}}
+.hmain p{max-width:44ch;margin:20px 0 30px;color:#b4c0de;font-size:15px}
+.acts{display:flex;align-items:center;gap:18px;font-size:13.5px;flex-wrap:wrap}
+.acts .sec-link{border-left:1px solid #ffffff2b;padding-left:18px;color:#cbd5f0;transition:color .25s}
+.acts .sec-link:hover{color:var(--white)}
+
+/* hero floating live card */
+.side{position:absolute;right:0;top:22%}
+.stat{
+  width:268px;border-radius:18px;padding:19px 20px;
+  background:linear-gradient(155deg,#1d369952,#040c29a6);
+  border:1px solid #ffffff1c;
+  backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+  box-shadow:0 24px 60px #01061875,inset 0 1px 0 #ffffff1f;
+  --sheen-col:#93c5fd26;
+  animation:floatCard 6s ease-in-out infinite;
+}
+@keyframes floatCard{0%,100%{transform:translate3d(0,0,0)}50%{transform:translate3d(0,-8px,0)}}
+.stat .t{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:#c7d3f2}
+.live-dot{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:#7ef7c0}
+.live-dot::before{content:'';width:6px;height:6px;border-radius:9px;background:#34d399;box-shadow:0 0 10px #34d399;animation:pulseDot 2s ease-in-out infinite}
+@keyframes pulseDot{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.85)}}
+.stat b{display:block;font-size:29px;font-weight:400;margin:16px 0 14px;padding-bottom:14px;border-bottom:1px solid #ffffff18;font-variant-numeric:tabular-nums;white-space:nowrap;letter-spacing:-.02em}
+.stat small{display:flex;align-items:center;gap:10px;color:#c4cdea;font-size:12px}
+.stat small i{font-style:normal;background:var(--white);color:var(--ink);border-radius:7px;padding:3px 8px;font-weight:600;font-size:11px}
+
+.hfoot{display:flex;justify-content:space-between;align-items:center;gap:12px;padding-block:20px 28px;font-size:12px;color:#b8c3e0}
+.scroll-cue{display:inline-flex;align-items:center;gap:8px;letter-spacing:.12em;text-transform:uppercase;font-size:11px}
+.scroll-cue i{font-style:normal;display:inline-block;animation:nudgeDown 2.2s var(--ease) infinite}
+@keyframes nudgeDown{0%,100%{transform:translateY(0)}50%{transform:translateY(4px)}}
+.pf{display:flex;align-items:center}
+.pf i{font-style:normal;width:30px;height:30px;margin-left:-7px;border-radius:30px;border:2px solid #061133;background:#e8edfb;color:var(--ink);display:grid;place-items:center;font-size:10px;font-weight:600}
+.pf span{margin-left:10px}
+.intro{opacity:0;animation:up 1s var(--ease) forwards;animation-delay:var(--d,0s)}
+@keyframes up{from{opacity:0;transform:translate3d(0,16px,0)}to{opacity:1;transform:none}}
+
+/* ==================== 2. ABOUT WORD SCROLL REVEAL ==================== */
+.about{padding-block:188px 104px;background:linear-gradient(180deg,#020a22 0.0%,#040f2d 2.0%,#091b47 4.0%,#102a65 6.0%,#15367f 8.0%,#173b8a 10.0%,#284b96 12.4%,#5072b2 14.8%,#7fa0d4 17.2%,#a7c7f0 19.6%,#b8d7fc 22.0%,#bfdbfc 24.8%,#d0e4fd 27.6%,#e3effe 30.4%,#f4f8ff 33.2%,#fbfcff 36.0%)}
+.about p{max-width:25em;margin:24px auto 0;font-size:clamp(22px,3.4vw,38px);line-height:1.38;letter-spacing:-.025em;text-align:center}
+.about span{display:inline-block;opacity:.14;transform:translateY(4px);transition:opacity .45s var(--ease),color .7s var(--ease),transform .55s var(--ease)}
+.about span.on{opacity:1;transform:none}
+.about span.hot.on{color:var(--blue)}
+.chip{display:inline-block;background:var(--white);border:1px solid #0b14301f;border-radius:99px;padding:5px 15px;font-size:11px;font-weight:500;letter-spacing:.09em;text-transform:uppercase;color:#334155}
+
+/* ==================== 3. NUMBERS ARC ==================== */
+.nums{overflow:hidden;text-align:center;background:radial-gradient(ellipse 76% 62% at 50% 54%,#c7d7fe55 0%,#dbeafe26 48%,transparent 76%),var(--paper);padding-block:108px}
+.arc-wrap{position:relative;max-width:520px;margin:0 auto}
+.stem{width:1px;height:44px;background:linear-gradient(#0b143010,#0b143036);margin:0 auto}
+.arc-svg{display:block;width:100%;height:74px;overflow:visible;margin-top:-2px}
+.arc-dot{transition:cx .75s var(--ease),cy .75s var(--ease)}
+.stage{display:grid;margin-top:-12px}
+.num{grid-area:1/1;opacity:0;transform:translate3d(64px,0,0) scale(.97);filter:blur(6px);transition:opacity .65s var(--ease),transform .85s var(--ease),filter .65s var(--ease);pointer-events:none}
+.num.past{transform:translate3d(-64px,0,0) scale(.97)}
+.num.on{opacity:1;transform:none;filter:none;pointer-events:auto}
+.num b{display:block;font-weight:500;font-size:clamp(74px,15vw,148px);line-height:1.06;letter-spacing:-.045em;font-variant-numeric:tabular-nums;background:linear-gradient(180deg,#4aa0ff 0%,#124685 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
+.num p{margin-top:8px;font-size:15px;color:#334155;font-weight:500}
+.num small{display:block;margin-top:4px;font-size:12.5px;color:var(--mute)}
+.dots{display:flex;justify-content:center;gap:8px;margin-top:26px}
+.dots button{width:8px;height:8px;border-radius:9px;border:0;background:#0b14302c;cursor:pointer;transition:width .45s var(--ease),background .35s}
+.dots button[aria-current=true]{width:26px;background:var(--ink)}
+
+/* ==================== 4. BENTO GRID ==================== */
+.soft{background:radial-gradient(ellipse 88% 66% at 50% 50%,#93c5fd52 0%,#c7d7fe30 46%,transparent 78%),var(--paper)}
+.bento{display:grid;grid-template-columns:1fr 1.55fr 1fr;gap:14px;margin-top:48px}
+.card{
+  background:#ffffffdb;border:0;border-radius:22px;padding:24px;min-width:0;
+  box-shadow:0 16px 44px #1b4a8c12;
+  transition:transform .5s var(--ease),box-shadow .5s var(--ease);
+}
+.card:hover{transform:translateY(-3px);box-shadow:0 22px 54px #1b4a8c1c}
+.card h3{font-size:17px;font-weight:600;line-height:1.3;margin-bottom:8px;letter-spacing:-.02em}
+.card p{color:var(--mute);font-size:13px;line-height:1.55}
+.plat{
+  width:100%;text-align:left;border:0;background:transparent;cursor:pointer;
+  display:flex;align-items:center;gap:10px;padding:10px;border-radius:13px;margin-top:8px;font-size:13px;font-weight:500;
+  transition:background .38s var(--ease),color .38s,transform .42s var(--ease);
+}
+.plat i{font-style:normal;width:30px;height:30px;border-radius:9px;background:var(--blue);color:var(--white);display:grid;place-items:center;font-size:11px;font-weight:600;flex-shrink:0}
+.plat small{display:block;font-size:11px;font-weight:400;opacity:.7}
+.plat.on{background:var(--ink);color:var(--white);transform:translateX(6px)}
+.plat.on i{background:#38bdf8;color:var(--ink)}
+.meter-row{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#475569;margin-top:10px}
+.meter-row b{font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
+.meter{height:34px;border-radius:11px;background:#dcecff;margin:6px 0 8px;overflow:hidden;padding:3px}
+.meter span{display:block;height:100%;width:var(--w);border-radius:8px;background:linear-gradient(90deg,#1672d8,#55b4ff);transform-origin:left;transition:transform 1.35s var(--ease) .2s,width .9s var(--ease)}
+.js .card:not(.in) .meter span{transform:scaleX(0)}
+
+/* interactive 3D isometric stack */
+.stack{display:grid;place-items:center;height:158px;margin-top:16px;perspective:640px;cursor:pointer}
+.stack-inner{position:relative;display:grid;place-items:center;transform-style:preserve-3d;transition:transform .45s var(--ease)}
+.stack i{
+  grid-area:1/1;width:116px;height:116px;border-radius:22px;font-style:normal;
+  background:linear-gradient(135deg,#ffffff,#cfe4ff);border:1px solid #9cc4f5;
+  box-shadow:0 10px 24px #1d4ed81a;
+  display:grid;place-items:center;font-size:11px;font-weight:600;color:#1e3a8a;
+  transform:translateY(var(--y)) rotateX(58deg) rotateZ(45deg);
+  transition:transform .55s var(--ease),box-shadow .55s var(--ease);
+  animation:lay 4.4s ease-in-out infinite;animation-delay:var(--d);
+}
+.stack:hover i{box-shadow:0 18px 34px #1d4ed826}
+@keyframes lay{0%,100%{translate:0 0}50%{translate:0 -7px}}
+
+/* ==================== 5. ELECTRIC BLUE DASHBOARD ==================== */
+.dash{background:linear-gradient(180deg,#fbfcff 0.0%,#f1f3fd 2.6%,#d8dbf9 5.1%,#b6bbf4 7.7%,#9097ed 10.3%,#6e77e8 12.9%,#555fe4 15.4%,#4b56e2 18.0%,#495ae3 24.3%,#4464e6 30.7%,#3d71e9 37.0%,#367eec 43.3%,#3188ef 49.7%,#2f8cf0 56.0%,#2d86e6 61.5%,#2877cd 67.0%,#2262a9 72.5%,#1a4a80 78.0%,#123256 83.5%,#0c1d32 89.0%,#070e19 94.5%,#05080f 100.0%);color:var(--white);padding-block:144px 128px}
+.dash .sub{color:#dbe6ff}
+.panel{
+  margin-top:46px;border-radius:26px;padding:22px;
+  background:linear-gradient(180deg,#ffffff21,#ffffff12);
+  border:1px solid #ffffff30;
+  backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+  box-shadow:0 28px 70px #06184438;
+}
+.panel-top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.tabs{display:flex;gap:5px;flex-wrap:wrap;background:#ffffff14;padding:4px;border-radius:99px}
+.tabs button{border:0;background:none;color:var(--white);font:500 13px var(--sans);padding:7px 15px;border-radius:99px;cursor:pointer;opacity:.78;transition:background .3s,color .3s,opacity .3s}
+.tabs button[aria-selected=true]{background:var(--white);color:var(--ink);opacity:1;box-shadow:0 4px 12px #0b14301f}
+.bar-badge{font-size:12px;font-weight:500;padding:6px 14px;border-radius:99px;background:#ffffff1c;border:1px solid #ffffff2b;font-variant-numeric:tabular-nums}
+.pgrid{display:grid;grid-template-columns:250px 1fr;gap:22px;margin-top:20px;align-items:stretch}
+.donut{background:var(--white);color:var(--ink);border-radius:18px;padding:22px;text-align:center;display:flex;flex-direction:column;justify-content:space-between;box-shadow:0 16px 36px #061b4f24}
+.donut p{font-size:13px;color:var(--mute);font-weight:500}
+.donut svg{width:154px;max-width:100%;margin:10px auto}
+.donut circle{fill:none;stroke-width:5.5}
+.donut .arc{stroke:var(--indigo);stroke-linecap:round;stroke-dasharray:264;stroke-dashoffset:264;transition:stroke-dashoffset 1.3s var(--ease);transform:rotate(-90deg);transform-origin:50% 50%}
+.donut text{font:600 16px var(--sans);fill:var(--ink)}
+.donut-foot{display:flex;justify-content:space-between;font-size:12px;padding-top:12px;border-top:1px solid #e2e8f0;color:var(--mute)}
+.donut-foot b{color:var(--ink);font-weight:600}
+
+.bars{display:flex;align-items:flex-end;gap:clamp(8px,2vw,16px);height:230px;min-width:0;padding-top:26px}
+.bar-col{
+  flex:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:7px;
+  font-size:11.5px;border:0;background:none;color:#dbeafe;cursor:pointer;position:relative;
+}
+.bar-col .val{
+  font-size:10.5px;font-weight:600;padding:2px 7px;border-radius:99px;background:#ffffff24;color:var(--white);
+  opacity:0;transform:translateY(4px);transition:opacity .25s,transform .3s var(--ease);white-space:nowrap;
+}
+.bar-col.active .val,.bar-col:hover .val{opacity:1;transform:none}
+.bar-col.active .val{background:var(--white);color:var(--ink)}
+.bar-col .bx{flex:1;width:100%;display:flex;align-items:flex-end}
+.bar-col i{
+  width:100%;height:100%;border-radius:11px 11px 5px 5px;
+  background:linear-gradient(180deg,#ffffff88,#ffffff26);
+  transform-origin:bottom;transform:scaleY(0);
+  transition:transform .85s var(--ease),background .3s,box-shadow .3s;
+}
+.bar-col:hover i{background:linear-gradient(180deg,#ffffffcc,#ffffff55)}
+.bar-col.active i{background:var(--white);box-shadow:0 0 28px #ffffff66}
+.note{font-size:11.5px;opacity:.75;margin-top:14px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+
+/* ==================== 6. DARK OPERATIONS & ROADMAP ==================== */
+.dark{background:radial-gradient(ellipse 72% 52% at 50% 48%,#1d4ed81a 0%,transparent 74%),var(--black);color:var(--white);padding-block:88px 116px}
+.dgrid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:46px}
+.dcard{
+  background:linear-gradient(160deg,#111829,#0b101d);border:0;border-radius:22px;padding:24px;min-width:0;box-shadow:0 20px 50px #00000045;
+  --sheen-col:#60a5fa1a;
+  transition:border-color .35s,transform .45s var(--ease);
+}
+.dcard:hover{border-color:#ffffff24}
+.dcard-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px}
+.dcard h3{font-size:17px;font-weight:500;letter-spacing:-.02em}
+.dcard p{color:#939db5;font-size:13.5px;line-height:1.55}
+.mini-btn{
+  border:1px solid #ffffff1c;background:#ffffff0d;color:#dbeafe;border-radius:99px;
+  padding:5px 12px;font-size:11.5px;font-weight:500;cursor:pointer;transition:background .25s,border-color .25s;
+}
+.mini-btn:hover{background:#ffffff1f;border-color:#ffffff36}
+
+.blue{background:linear-gradient(158deg,#1947a8 0%,#3b82f6 58%,#d6edff 100%);color:var(--white);border-color:#ffffff24}
+.blue .plat{background:#050b1f8c;color:var(--white);border:1px solid #ffffff18;cursor:default}
+.blue .plat i{background:var(--white);color:var(--ink)}
+.blue .plat.on{transform:none}
+
+.term{
+  font:12px/1.85 var(--mono);background:#04060c;border:1px solid #ffffff0f;
+  border-radius:14px;padding:16px;min-height:224px;max-height:240px;overflow-y:auto;
+  color:#cbdcf8;overflow-wrap:anywhere;
+}
+.term .ok{color:#4dffa1}
+.term .hi{color:#7dd3fc}
+.term .dim{color:#64748b}
+
+/* customer power control inside dark bento */
+.ctrl-list{display:grid;gap:8px;margin-top:14px}
+.ctrl-row{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:11px 14px;border-radius:13px;background:#070a14;border:1px solid #ffffff10;
+  font-size:12.5px;
+}
+.ctrl-row .st{display:inline-flex;align-items:center;gap:8px;color:var(--white);font-weight:500}
+.ctrl-row .dot{width:7px;height:7px;border-radius:9px;background:#34d399;box-shadow:0 0 8px #34d399;transition:background .3s,box-shadow .3s}
+.ctrl-row.off .dot{background:#64748b;box-shadow:none}
+.ctrl-row small{display:block;font-size:11px;color:#7c869e;font-weight:400}
+
+/* true mechanical vertical-reel odometer */
+.lite{background:linear-gradient(125deg,#ffffff 0%,#d7ecff 100%);color:var(--ink);border-color:#ffffff}
+.lite p{color:#475569}
+.digits{display:flex;gap:6px;margin-top:18px;flex-wrap:wrap}
+.d{
+  width:38px;height:48px;border:1px solid #2f8cf04a;border-radius:11px;overflow:hidden;
+  background:linear-gradient(180deg,#ffffff,#eef5ff);
+  box-shadow:0 4px 12px #0f172a0f,inset 0 1px 0 #ffffff;
+  position:relative;
+}
+.d::after{content:'';position:absolute;left:0;right:0;top:50%;height:1px;background:#0f172a0f;pointer-events:none}
+.d span{display:block;transition:transform 1.4s var(--ease);will-change:transform}
+.d b{display:block;height:46px;line-height:46px;text-align:center;font-weight:500;font-size:22px;font-variant-numeric:tabular-nums}
+.odo-foot{margin-top:16px;font-size:12px;color:#475569;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+
+/* ==================== 7. CAROUSEL ==================== */
+.trust{background:radial-gradient(ellipse 85% 55% at 50% 78%,#a9d0fb55 0%,transparent 72%),linear-gradient(180deg,#05080f 0.0%,#070d1a 2.0%,#0b1735 4.0%,#112554 6.0%,#152f6f 8.0%,#17347a 10.0%,#234084 12.0%,#405d9b 14.0%,#6684ba 16.0%,#8dabda 18.0%,#aac8f1 20.0%,#b6d4fb 22.0%,#bdd8fb 24.8%,#cee2fc 27.6%,#e3eefe 30.4%,#f4f8ff 33.2%,#fbfcff 36.0%);padding-block:176px 104px}
+.rail{display:flex;gap:14px;overflow-x:auto;scroll-snap-type:x mandatory;margin-top:38px;padding-bottom:14px;scrollbar-width:none;cursor:grab}
+.rail:active{cursor:grabbing}
+.rail::-webkit-scrollbar{display:none}
+.rail article{
+  flex:0 0 min(325px,84%);scroll-snap-align:start;
+  background:#ffffffdc;border:0;border-radius:20px;padding:24px;min-height:196px;
+  box-shadow:0 14px 36px #1b4a8c12;
+  transition:transform .45s var(--ease),box-shadow .45s var(--ease);
+}
+.rail article:hover{transform:translateY(-3px);box-shadow:0 20px 44px #1b4a8c1c}
+.rail small{color:var(--blue);font-weight:600;font-size:11.5px;letter-spacing:.04em;text-transform:uppercase}
+.rail h3{font-size:18px;margin:10px 0 8px;letter-spacing:-.02em}
+.rail p{color:var(--mute);font-size:13.5px}
+.rail-bar{max-width:180px;height:3px;background:#0b143018;border-radius:99px;margin:12px auto 0;overflow:hidden}
+.rail-bar i{display:block;height:100%;width:35%;background:var(--ink);border-radius:99px;transition:transform .35s var(--ease)}
+.arrows{display:flex;justify-content:center;gap:10px;margin-top:16px}
+.arrows .btn{width:42px;height:42px;padding:0;font-size:16px}
+
+/* ==================== 8. FAQ ==================== */
+.faq{background:radial-gradient(ellipse 84% 64% at 50% 34%,#93c5fd44 0%,#dbeafe24 50%,transparent 78%),var(--paper)}
+.qa{max-width:660px;margin:38px auto 0;display:grid;gap:10px}
+.q{background:var(--white);border-radius:16px;box-shadow:0 6px 24px #1b4a8c0c;transition:box-shadow .35s}
+.q.open{box-shadow:0 12px 32px #1b4a8c16}
+.q button{width:100%;display:flex;justify-content:space-between;align-items:center;gap:14px;text-align:left;background:none;border:0;padding:17px 20px;font:500 14.5px var(--sans);color:var(--ink);cursor:pointer}
+.q button span{transition:transform .42s var(--ease);font-size:19px;line-height:1;color:var(--mute)}
+.q .a{display:grid;grid-template-rows:0fr;visibility:hidden;transition:grid-template-rows .45s var(--ease),visibility .45s}
+.q .a div{overflow:hidden}
+.q .a p{padding:0 20px 18px;color:var(--mute);font-size:14px;line-height:1.6}
+.q.open .a{grid-template-rows:1fr;visibility:visible}
+.q.open button span{transform:rotate(45deg);color:var(--blue)}
+
+/* ==================== 9. FINAL CTA + FOOTER ==================== */
+.end{background:radial-gradient(ellipse 80% 34% at 50% 24%,#7cc4ff66 0%,transparent 70%),linear-gradient(180deg,#fbfcff 0.0%,#f3f4fd 3.2%,#ddddf9 6.5%,#bebef2 9.8%,#9b9aea 13.0%,#7875e3 16.2%,#5956dc 19.5%,#433fd8 22.8%,#3b37d6 26.0%,#3935cd 30.8%,#3330b7 35.5%,#2a2897 40.2%,#202072 45.0%,#16174e 49.8%,#0d0f2e 54.5%,#070a18 59.2%,#05080f 64.0%);color:var(--white);padding-block:210px 36px}
+footer{display:flex;justify-content:space-between;gap:28px;flex-wrap:wrap;margin-top:116px;padding-top:32px;font-size:13px;color:#aab3c8}
+footer .logo{color:var(--white)}
+.cols{display:flex;gap:48px}
+.cols a{display:block;padding-block:3px;transition:color .25s}
+.cols a:hover{color:var(--white)}
+.top-btn{width:38px;height:38px;border-radius:99px;border:1px solid #ffffff24;background:#ffffff0d;color:var(--white);cursor:pointer;display:grid;place-items:center;transition:background .25s,transform .35s var(--ease)}
+.top-btn:hover{background:#ffffff1f;transform:translateY(-2px)}
+
+/* ==================== PAKET HOSTING ==================== */
+.catalog{
+  background:radial-gradient(ellipse 75% 70% at 45% 0%,#1d4ed830,transparent 78%),var(--black);
+  color:var(--white);
+  scroll-margin-top:72px;
+}
+.catalog .sub,.catalog-note{color:#aebdd8}
+.catalog-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:32px}
+.catalog .plan{
+  display:flex;flex-direction:column;min-width:0;padding:20px;border-radius:16px;
+  border:1px solid #ffffff24;background:#101a31;color:var(--white);
+}
+.catalog .plan-primary{border-color:#6ca7ff;background:linear-gradient(145deg,#1d4ed8,#14224f)}
+.catalog h3{font-size:20px}
+.catalog .plan-use{color:#bfcce3;font-size:13px;line-height:1.5;min-height:3em;margin:8px 0 16px}
+.catalog .plan-price{margin-top:auto}
+.catalog .plan-price strong{font-size:clamp(21px,2.6vw,30px);letter-spacing:-.05em;white-space:nowrap}
+.catalog .plan-price span{font-size:12px;color:#c0cbe2;white-space:nowrap}
+.catalog .limits{list-style:none;display:grid;gap:6px;margin:16px 0;padding:14px 0 0;border-top:1px solid #ffffff24;font-size:13px}
+.catalog .limits li::before{content:'✓';color:#8ab7ff;margin-right:8px}
+.catalog .btn{width:100%;margin-top:6px}
+.catalog-note{font-size:12px;margin-top:16px}
+@media(max-width:820px){.catalog-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:460px){.catalog-grid{grid-template-columns:1fr}.catalog .plan-use{min-height:0}}
+
+@media(max-width:820px){
+  .links{display:none}
+  .pf span{display:none}
+  .bento,.dgrid,.pgrid{grid-template-columns:1fr}
+  section{padding-block:76px}
+  .end{padding-block:150px 32px}
+  .side{display:none}
+  h1 .l{white-space:normal}
+}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+  .intro,.js .rv,.about span,.w{opacity:1!important;transform:none!important;filter:none!important}
+}
+</style>
+<script src="/landing.js" defer></script>
 </head>
 <body>
-  <header class="header">
-    <nav class="nav wrap" aria-label="Navigasi utama">
-      <a class="brand" href="/" aria-label="zCloud Beranda"><span aria-hidden="true">z</span>zCloud</a>
-      <div class="nav-links"><a href="#fitur">Fitur</a><a href="#paket">Paket</a><a href="#faq">FAQ</a></div>
-      <div class="nav-actions"><a href="/masuk">Masuk</a><a class="button button-light" href="/daftar">Daftar</a></div>
-    </nav>
-  </header>
-  <main>
-    <section class="hero" aria-labelledby="hero-title">
-      <canvas id="fx" aria-hidden="true"></canvas>
-      <div class="wrap hero-content">
-        <h1 id="hero-title">Hosting bot WhatsApp<br><em>yang siap berjalan.</em></h1>
-        <p>Jalankan bot di server dengan sesi WhatsApp yang tersimpan, batas CPU dan RAM per paket, serta pilihan tautkan melalui QR atau kode.</p>
-        <div class="hero-actions">
-          <a class="button button-light" href="/daftar?paket=play">Coba gratis 3 hari <span class="arrow-up" aria-hidden="true"></span></a>
-          <a class="button button-outline" href="#paket">Lihat paket</a>
-        </div>
-      </div>
-      <div class="wrap hero-meta"><span>Satu sesi WhatsApp per instance</span><a href="#fitur">Jelajahi fitur <span aria-hidden="true">↓</span></a></div>
-    </section>
 
-    <section id="fitur" class="features">
-      <div class="wrap">
-        <div class="section-head">
-          <h2>Bot terkelola, <em>resource terukur.</em></h2>
-          <p>Setiap instance berjalan di container sendiri dengan konfigurasi yang mengikuti paketnya.</p>
-        </div>
-        <div class="feature-grid">
-          <article><span class="feature-mark" aria-hidden="true"><span class="arrow-up"></span></span><h3>Dua cara menautkan</h3><p>Hubungkan satu akun WhatsApp per instance dengan memindai QR atau memasukkan kode pairing.</p></article>
-          <article><span class="feature-mark" aria-hidden="true">▦</span><h3>CPU dan RAM per paket</h3><p>Resource dialokasikan saat instance dibuat. Setiap paket punya batas CPU dan RAM yang jelas.</p></article>
-          <article><span class="feature-mark" aria-hidden="true">↻</span><h3>Sesi bertahan saat restart</h3><p>Sesi disimpan di volume terpisah agar bot dapat tersambung kembali setelah container dinyalakan ulang.</p></article>
-        </div>
-      </div>
-    </section>
+<div class="progress" id="progress" aria-hidden="true"></div>
 
-    <section id="paket" class="pricing">
-      <div class="wrap">
-        <div class="section-head">
-          <h2>Pilih paket untuk <em>bot Anda.</em></h2>
-          <p>Mulai dari Play untuk mencoba selama tiga hari. Paket bulanan menyediakan kapasitas lebih besar sesuai kebutuhan bot.</p>
-        </div>
-        <div class="plan-grid">{{plans}}</div>
-        <p class="pricing-note">Informasi paket awal. Aktivasi paket dan pembayaran akan tersedia saat pendaftaran dibuka.</p>
-      </div>
-    </section>
+<!-- ==================== FLOATING ADAPTIVE NAV ==================== -->
+<nav class="nav-bar intro" id="nav" style="--d:.45s" aria-label="Navigasi utama">
+  <a class="logo" href="#top"><i>z</i>zCloud</a>
+  <div class="links" id="navLinks">
+    <a href="#fitur">Fitur</a>
+    <a href="#pantau">Dashboard</a>
+    <a href="#deploy">Deploy</a>
+    <a href="#paket">Paket</a>
+    <a href="#faq">FAQ</a>
+    <a href="#instalasi">Instalasi</a>
+  </div>
+  <div class="navr">
+    <a class="link-login" href="/masuk">Masuk</a>
+    <a class="btn mag" href="/daftar">Daftar</a>
+  </div>
+</nav>
 
-    <section id="faq" class="faq">
-      <div class="wrap faq-grid">
-        <h2>Pertanyaan <em>umum.</em></h2>
-        <div>
-          <details><summary>Apa yang termasuk di Play?</summary><p>Play adalah uji coba gratis selama 3 hari untuk satu instance dan satu sesi WhatsApp. Paket ini ditujukan untuk mencoba alur pairing dan bot ringan.</p></details>
-          <details><summary>Bagaimana cara menautkan WhatsApp?</summary><p>Buka menu Perangkat tertaut di WhatsApp, lalu pindai QR atau masukkan kode pairing yang diberikan untuk instance Anda.</p></details>
-          <details><summary>Berapa akun WhatsApp per paket?</summary><p>Setiap instance memiliki satu sesi WhatsApp. Untuk menjalankan beberapa akun, gunakan instance terpisah.</p></details>
-          <details><summary>Bagaimana cara memasang zCloud di VPS sendiri?</summary><p>Ikuti panduan instalasi publik. Installer mendukung localhost, IP publik, dan domain HTTPS. <a href="https://github.com/syaizzx/zCloud#instalasi">Buka panduan GitHub</a>.</p></details>
+<!-- ==================== 1. HERO (SINGLE-QUAD WEBGL LIGHT STREAMS) ==================== -->
+<section class="hero" id="top">
+  <canvas id="fx" aria-hidden="true"></canvas>
+  <div class="wrap">
+    <div class="hmain" id="hmain">
+      <div class="side intro" style="--d:1.55s">
+        <div class="stat sheen">
+          <div class="t"><span>Uptime web</span><span class="live-dot" id="webStatus">Memeriksa</span></div>
+          <b id="up">—</b>
+          <small><i>zCloud</i>Status layanan web</small>
         </div>
       </div>
-    </section>
-  </main>
-  <footer class="footer">
-    <div class="wrap footer-inner">
-      <a class="brand" href="/"><span aria-hidden="true">z</span>zCloud</a>
-      <div><a href="#paket">Paket</a><a href="/masuk">Masuk</a><a href="https://github.com/syaizzx/zCloud">GitHub</a></div>
+
+      <h1>
+        <span class="l"><span class="w" style="--d:.55s">Bot</span> <span class="w" style="--d:.7s">WhatsApp,</span> <span class="w" style="--d:.85s">nyala</span></span>
+        <span class="l"><em><span class="w" style="--d:1.05s">tanpa</span> <span class="w" style="--d:1.22s"><u>berhenti</u></span></em></span>
+      </h1>
+
+      <p class="intro" style="--d:1.65s">
+        zCloud membantu Anda menjalankan bot WhatsApp di server, dengan batas CPU dan RAM per paket serta pilihan pairing lewat QR atau kode.
+      </p>
+
+      <div class="acts intro" style="--d:1.9s">
+        <a class="btn mag" href="/daftar?paket=play">Coba gratis 3 hari</a>
+        <a class="sec-link" href="#paket">Lihat paket</a>
+      </div>
     </div>
-  </footer>
+
+    <div class="hfoot intro" style="--d:2.15s">
+      <a href="#tentang" class="scroll-cue">SCROLL <i>↓</i></a>
+      <div class="pf">
+        <i>WA</i><i>DK</i><i>MD</i>
+        <span>Ubuntu 24.04 • Docker • Midtrans</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ==================== 2. ABOUT WORD-BY-WORD SCROLL ILLUMINATION ==================== -->
+<section class="about" id="tentang">
+  <div class="wrap center">
+    <span class="chip">Tentang zCloud</span>
+    <p id="words">Rancangan zCloud menempatkan panel, billing, dan container bot terisolasi dalam satu VPS. Alur pelanggan mencakup pembayaran, pairing WhatsApp, dan pemantauan konsol dari browser.</p>
+  </div>
+</section>
+
+<!-- ==================== 3. NUMBERS ARC ==================== -->
+<section class="nums" id="angka">
+  <div class="wrap">
+    <span class="chip">Dalam angka</span>
+    <div class="arc-wrap">
+      <div class="stem"></div>
+      <svg class="arc-svg" viewBox="0 0 520 74" fill="none" aria-hidden="true">
+        <path d="M 16 70 Q 260 -22 504 70" stroke="#0b143022" stroke-width="1.2" stroke-dasharray="3 6"/>
+        <circle id="arcDot" class="arc-dot" cx="140" cy="36" r="4" fill="#2f8cf0"/>
+      </svg>
+    </div>
+
+    <div class="stage">
+      <div class="num on">
+        <b data-to="1" data-suf=" VPS">1 VPS</b>
+        <p>All-in-One deployment mandiri</p>
+        <small>Caddy HTTPS, Fastify, PostgreSQL, Redis &amp; Docker Agent</small>
+      </div>
+      <div class="num">
+        <b data-to="2">2</b>
+        <p>Cara menghubungkan WhatsApp</p>
+        <small>Kode pairing atau pemindaian QR</small>
+      </div>
+      <div class="num">
+        <b data-to="1">1</b>
+        <p>Sesi WhatsApp per instance</p>
+        <small>Setiap bot memiliki volume sesi sendiri dalam rancangan runtime</small>
+      </div>
+    </div>
+    <div class="dots" id="dots"></div>
+  </div>
+</section>
+
+<!-- ==================== 4. BENTO GRID ==================== -->
+<section class="soft" id="fitur">
+  <div class="wrap">
+    <div class="center rv">
+      <h2>Semua bot kamu,<br><em>satu panel terisolasi</em></h2>
+      <p class="sub">Rancangan panel mencakup start, stop, restart, pairing, dan log dalam satu tempat. Angka resource di bawah memakai data demo.</p>
+    </div>
+
+    <div class="bento">
+      <!-- Card 1: Interactive stack selector -->
+      <div class="card sheen rv">
+        <h3>Stack native, nol bloat</h3>
+        <p>Dibangun khusus tanpa Pterodactyl atau Wings.</p>
+        <button type="button" class="plat on" data-plat="0">
+          <i>WA</i>
+          <span>WhatsApp Baileys<small>1 instance = 1 session terenkripsi</small></span>
+        </button>
+        <button type="button" class="plat" data-plat="1">
+          <i>DK</i>
+          <span>Docker Non-Root<small>Read-only rootfs &amp; batas CPU/RAM</small></span>
+        </button>
+        <button type="button" class="plat" data-plat="2">
+          <i>MD</i>
+          <span>Midtrans Billing<small>Webhook idempotent &amp; auto-renewal</small></span>
+        </button>
+      </div>
+
+      <!-- Card 2: Live Resource Meters -->
+      <div class="card sheen rv" style="--d:.1s">
+        <h3>Batas resource terkontrol</h3>
+        <p>Kapasitas VPS (4 vCPU / 8 GB RAM) dipantau ketat agar tidak overselling.</p>
+
+        <div class="meter-row"><span>Alokasi RAM</span><b id="ramPct">42%</b></div>
+        <div class="meter"><span id="ramBar" style="--w:42%"></span></div>
+
+        <div class="meter-row"><span>Beban CPU</span><b id="cpuPct">28%</b></div>
+        <div class="meter"><span id="cpuBar" style="--w:28%"></span></div>
+
+        <h3 style="margin-top:20px">Auto-reconnect &amp; rekonsiliasi</h3>
+        <p>Jika bot terputus atau VPS reboot, agent otomatis menyalakan ulang hanya instance yang masih aktif berlangganan.</p>
+      </div>
+
+      <!-- Card 3: Interactive 3D Isometric Stack -->
+      <div class="card sheen rv" style="--d:.2s">
+        <h3>Isolasi penuh per tenant</h3>
+        <p>Tanpa file manager, upload script bebas, atau akses ke session milik user lain.</p>
+        <div class="stack" id="isoStack" aria-hidden="true">
+          <div class="stack-inner" id="isoInner">
+            <i style="--y:36px;--d:0s">Volume</i>
+            <i style="--y:10px;--d:.35s">Docker</i>
+            <i style="--y:-16px;--d:.7s">zCloud</i>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ==================== 5. ELECTRIC BLUE DASHBOARD ==================== -->
+<section class="dash" id="pantau">
+  <div class="wrap">
+    <div class="center rv">
+      <h2>Contoh pemantauan<br><em>kondisi bot</em></h2>
+      <p class="sub">Status langganan, container Docker, dan koneksi WhatsApp dipisahkan agar pemantauan selalu akurat.</p>
+    </div>
+
+    <div class="panel rv">
+      <div class="panel-top">
+        <div class="tabs" role="tablist">
+          <button type="button" role="tab" aria-selected="true" data-k="0">Pesan</button>
+          <button type="button" role="tab" aria-selected="false" data-k="1">Memori</button>
+          <button type="button" role="tab" aria-selected="false" data-k="2">Billing IDR</button>
+        </div>
+        <div class="bar-badge" id="barBadge">Sab • 1.284 pesan</div>
+      </div>
+
+      <div class="pgrid">
+        <div class="donut">
+          <p id="dl">Pesan hari ini</p>
+          <svg viewBox="0 0 100 100" role="img" aria-label="Grafik lingkaran metrik">
+            <circle cx="50" cy="50" r="42" stroke="#e6ecf8"/>
+            <circle class="arc" id="arc" cx="50" cy="50" r="42"/>
+            <text id="dv" x="50" y="55" text-anchor="middle">1.284</text>
+          </svg>
+          <div class="donut-foot">
+            <span id="dfLeft">State: <b>Connected</b></span>
+            <span id="dfRight"><b>+18.2%</b></span>
+          </div>
+        </div>
+        <div class="bars" id="bars"></div>
+      </div>
+
+      <div class="note">
+        <span>Klik batang hari untuk melihat detail metrik.</span>
+        <span>Data simulasi panel • Node Ubuntu 24.04 LTS</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ==================== 6. DARK OPERATIONS, CONSOLE & ROADMAP ==================== -->
+<section class="dark" id="deploy">
+  <div class="wrap">
+    <div class="center rv">
+      <h2>Simulasi deploy<br><em>dari bayar ke pairing</em></h2>
+    </div>
+
+    <div class="dgrid">
+      <!-- Top Left: Interactive Read-Only Console -->
+      <div class="dcard sheen rv">
+        <div class="dcard-head">
+          <h3>Contoh konsol read-only</h3>
+          <div style="display:flex;flex-wrap:wrap;gap:6px">
+            <button type="button" class="mini-btn" id="btnPairCode">Kode pairing</button>
+            <button type="button" class="mini-btn" id="btnPairQr">Pindai QR</button>
+            <button type="button" class="mini-btn" id="btnReplayLog">Replay</button>
+          </div>
+        </div>
+        <div class="term" id="term" aria-label="Contoh log provisioning dan runtime bot"></div>
+        <p id="pairDemo" role="status">Pilih metode untuk melihat langkah pairing.</p>
+      </div>
+
+      <!-- Top Right: 3-Step Automated Flow -->
+      <div class="dcard blue rv" style="--d:.1s">
+        <h3 style="margin-bottom:14px">Alur otomatis</h3>
+        <div class="plat on"><i>1</i><span>Pilih paket &amp; selesaikan invoice Midtrans</span></div>
+        <div class="plat on"><i>2</i><span>BullMQ + Docker Agent buat container &amp; volume</span></div>
+        <div class="plat on"><i>3</i><span>Pairing QR/Code di panel — bot langsung online</span></div>
+      </div>
+
+      <!-- Bottom Left: Customer Power Control Card -->
+      <div class="dcard sheen rv">
+        <div class="dcard-head" style="margin-bottom:4px">
+          <h3>Kontrol instan dari panel</h3>
+          <span style="font-size:11.5px;color:#7dd3fc">Tanpa SSH</span>
+        </div>
+        <p>Start, stop, atau restart tiap bot secara terpisah tanpa memengaruhi instance lain.</p>
+        <div class="ctrl-list" id="ctrlList"></div>
+      </div>
+
+      <!-- Bottom Right: Live Vertical-Reel Odometer -->
+      <div class="dcard lite rv" style="--d:.1s">
+        <h3>Event bot diproses (contoh)</h3>
+        <p>Log token &amp; session otomatis diredaksi sebelum masuk stream WebSocket.</p>
+        <div class="digits" id="digits" data-v="7495228"></div>
+        <div class="odo-foot">
+          <span>Session terenkripsi di volume terpisah</span>
+          <span style="color:#1d4ed8;font-weight:600">Grace period 7 hari</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ==================== 7. USE-CASES RAIL ==================== -->
+<section class="trust">
+  <div class="wrap">
+    <div class="rv"><h2><em>Dipakai untuk</em><br>kebutuhan nyata</h2></div>
+    <div class="rail" id="rail" tabindex="0">
+      <article class="sheen"><small>Toko Online</small><h3>CS &amp; Katalog Otomatis</h3><p>Balas pesanan, cek stok, dan kirim invoice tanpa takut nomor disconnect saat laptop mati.</p></article>
+      <article class="sheen"><small>Komunitas</small><h3>Moderasi Grup WA</h3><p>Sambut member baru, filter tautan spam, dan jalankan perintah grup 24 jam penuh.</p></article>
+      <article class="sheen"><small>Operasional</small><h3>Notifikasi &amp; Alert</h3><p>Kirim pengingat jadwal, status server, atau laporan harian langsung ke grup tim.</p></article>
+      <article class="sheen"><small>Edukasi</small><h3>Grup Kelas &amp; Tugas</h3><p>Rekap jadwal pelajaran dan pengingat tenggat tugas secara terjadwal dan ringan.</p></article>
+      <article class="sheen"><small>Reseller</small><h3>Multi-Instance Terpisah</h3><p>Satu akun customer bisa mengelola beberapa bot dengan batas CPU/RAM terisolasi.</p></article>
+    </div>
+    <div class="rail-bar" aria-hidden="true"><i id="railThumb"></i></div>
+    <div class="arrows">
+      <button type="button" class="btn" id="prev" aria-label="Sebelumnya">←</button>
+      <button type="button" class="btn" id="next" aria-label="Berikutnya">→</button>
+    </div>
+  </div>
+</section>
+
+<!-- ==================== PAKET HOSTING ==================== -->
+<section class="catalog" id="paket">
+  <div class="wrap">
+    <div class="center rv">
+      <h2>Pilih paket untuk<br><em>bot Anda</em></h2>
+      <p class="sub">Coba zCloud gratis selama 3 hari dengan Play, atau pilih kapasitas dari paket bulanan.</p>
+    </div>
+    <div class="catalog-grid rv">{{plans}}</div>
+    <p class="catalog-note center rv">Aktivasi paket tersedia saat pendaftaran dibuka.</p>
+  </div>
+</section>
+
+<!-- ==================== 8. FAQ ==================== -->
+<section class="faq" id="faq">
+  <div class="wrap">
+    <div class="center rv"><h2>Ada <em>pertanyaan?</em></h2></div>
+    <div class="qa">
+      <div class="q open rv">
+        <button type="button" class="q-btn" aria-expanded="true">Apakah customer mendapat akses SSH atau source code bot?<span>+</span></button>
+        <div class="a"><div><p>Tidak. zCloud adalah managed hosting penuh. Container berjalan non-root dengan read-only root filesystem, tanpa file manager, SFTP, atau shell Linux.</p></div></div>
+      </div>
+      <div class="q rv">
+        <button type="button" class="q-btn" aria-expanded="false">Apakah bot tetap hidup kalau HP atau laptop mati?<span>+</span></button>
+        <div class="a"><div><p>Ya. Bot berjalan di VPS Ubuntu 24.04 LTS dan session WhatsApp disimpan di persistent volume terenkripsi sehingga bertahan meski container atau VPS restart.</p></div></div>
+      </div>
+      <div class="q rv">
+        <button type="button" class="q-btn" aria-expanded="false">Apa yang terjadi saat masa aktif habis (expired)?<span>+</span></button>
+        <div class="a"><div><p>Container dihentikan otomatis dan tombol start dikunci. Session tetap disimpan selama grace period 7 hari agar perpanjangan tidak perlu pairing ulang.</p></div></div>
+      </div>
+      <div class="q rv">
+        <button type="button" class="q-btn" aria-expanded="false">Apakah ada risiko pembatasan nomor WhatsApp?<span>+</span></button>
+        <div class="a"><div><p>Ada. Baileys merupakan integrasi tidak resmi, jadi hindari aktivitas spam dan disarankan memakai nomor khusus untuk bot.</p></div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ==================== 9. FINAL CTA + FOOTER ==================== -->
+<section class="end" id="mulai">
+  <div class="wrap center" id="instalasi" style="scroll-margin-top:100px">
+    <div class="rv">
+      <h2>Jalankan web awal<br><em>di VPS kamu</em></h2>
+      <p style="margin:14px 0">Installer menyiapkan web dan reverse proxy Caddy di Ubuntu 24.04.</p>
+      <a class="sec-link" href="https://github.com/syaizzx/zCloud#instalasi">Panduan instalasi di GitHub</a>
+      <p style="margin-top:26px">
+        <a class="btn mag" href="/daftar">Daftar sekarang</a>
+      </p>
+    </div>
+
+    <footer style="text-align:left">
+      <div>
+        <span class="logo"><i>z</i>zCloud</span>
+        <p style="margin-top:6px">Managed WhatsApp Bot Hosting &amp; Billing Platform.</p>
+      </div>
+      <div class="cols">
+        <div><a href="#fitur">Fitur</a><a href="#pantau">Dashboard</a></div>
+        <div><a href="#deploy">Deploy</a><a href="#faq">FAQ</a></div>
+      </div>
+      <button type="button" class="top-btn" id="toTop" aria-label="Kembali ke atas">↑</button>
+      <p style="width:100%;opacity:.65">© 2026 zCloud</p>
+    </footer>
+  </div>
+</section>
+
 </body>
 </html>

@@ -121,7 +121,7 @@ fi
 if [[ "$source_dir" != "$install_dir" ]]; then
   install -m 0644 "$source_dir"/{Dockerfile,.dockerignore,compose.yml,compose.https.yml,server.mjs} "$install_dir/"
   install -d "$install_dir/web"
-  install -m 0644 "$source_dir"/web/{index.html,account.html,style.css,hero.js,account.js,plans.mjs} "$install_dir/web/"
+  install -m 0644 "$source_dir"/web/{index.html,account.html,style.css,landing.js,account.js,plans.mjs} "$install_dir/web/"
   install -D -m 0644 "$source_dir/infra/Caddyfile" "$install_dir/infra/Caddyfile"
 fi
 

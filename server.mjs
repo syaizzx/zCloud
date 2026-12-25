@@ -8,13 +8,13 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
 }
 
 const readWeb = name => readFile(new URL(`./web/${name}`, import.meta.url), 'utf8');
-const [index, account, style, heroScript, accountScript] = await Promise.all([
-  readWeb('index.html'), readWeb('account.html'), readWeb('style.css'), readWeb('hero.js'), readWeb('account.js'),
+const [index, account, style, landingScript, accountScript] = await Promise.all([
+  readWeb('index.html'), readWeb('account.html'), readWeb('style.css'), readWeb('landing.js'), readWeb('account.js'),
 ]);
 const page = index.replace('{{plans}}', renderPlans());
 const assets = new Map([
   ['/style.css', [style, 'text/css; charset=utf-8']],
-  ['/hero.js', [heroScript, 'application/javascript; charset=utf-8']],
+  ['/landing.js', [landingScript, 'application/javascript; charset=utf-8']],
   ['/account.js', [accountScript, 'application/javascript; charset=utf-8']],
 ]);
 
@@ -50,6 +50,12 @@ const securityHeaders = {
   ].join('; '),
 };
 
+const landingHeaders = {
+  'Content-Security-Policy': securityHeaders['Content-Security-Policy'].replace(
+    "style-src 'self'", "style-src 'self' 'unsafe-inline'",
+  ),
+};
+
 function send(request, response, status, type, body, headers = {}) {
   response.writeHead(status, {
     ...securityHeaders,
@@ -72,7 +78,7 @@ const server = createServer((request, response) => {
       JSON.stringify({ status: 'ok', service: 'zcloud-web', uptimeSeconds: Math.floor(process.uptime()) }));
   }
   if (path === '/') {
-    return send(request, response, 200, 'text/html; charset=utf-8', page);
+    return send(request, response, 200, 'text/html; charset=utf-8', page, landingHeaders);
   }
   if (path === '/masuk' || path === '/daftar') {
     const planId = new URLSearchParams(search).get('paket');
