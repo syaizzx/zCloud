@@ -16,8 +16,8 @@ export function renderPlans() {
       <p class="plan-use">${plan.use}</p>
       <p class="plan-price"><strong>${price(plan)}</strong><span> / ${plan.term}</span></p>
       ${limits(plan)}
-      <a class="button ${plan.id === 'starter' ? 'button-light' : 'button-outline'}" href="/daftar?paket=${plan.id}">
-        ${plan.id === 'play' ? 'Coba Play' : `Pilih ${plan.name}`} <span class="arrow-up" aria-hidden="true"></span>
+      <a class="btn${plan.id === 'starter' ? '' : ' ghost'}" href="/daftar?paket=${plan.id}">
+        ${plan.id === 'play' ? 'Coba Play' : `Pilih ${plan.name}`}
       </a>
     </article>`).join('');
 }
