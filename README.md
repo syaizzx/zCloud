@@ -13,13 +13,15 @@ cd zCloud
 
 | Mode | Perintah | Akses |
 |---|---|---|
-| Lokal | `sudo bash install.sh --port 3000` | `http://127.0.0.1:3000` dari VPS, termasuk fitur akun |
+| Lokal | `sudo bash install.sh` | `http://127.0.0.1:3000` dari VPS, termasuk fitur akun |
 | IPv4 publik | `sudo bash install.sh --public-ip --port 3000` | Landing page HTTP lewat IPv4 publik dan port 3000 |
 | Domain HTTPS | `sudo bash install.sh --domain zcloud.example.com` | Web publik dan fitur akun lewat HTTPS |
 
 Untuk IPv4 publik, izinkan TCP pada port yang dipilih di firewall dan security group. Untuk HTTPS, ganti domain contoh, arahkan DNS ke VPS, dan izinkan TCP 80/443. Gunakan URL domain yang ditetapkan di installer untuk mendaftar dan masuk.
 
-Installer membangun web dan API, menyiapkan PostgreSQL di jaringan internal, menjalankan migration Prisma, dan menambahkan katalog awal. Konfigurasi di `/opt/zcloud/.env` memuat kredensial PostgreSQL. Database tersimpan di volume `pg_data`. Simpan backup database sebelum melakukan pembaruan deployment yang sudah menyimpan data pengguna.
+Satu kali menjalankan installer menyiapkan Docker jika diperlukan, PostgreSQL, katalog paket, web, API, node lokal, agent, dan image runtime WhatsApp. Service berjalan kembali saat Docker hidup setelah reboot. Installer mempertahankan database, akun, dan instance lama ketika dijalankan ulang. Cadangkan database dan volume sesi sebelum memperbarui instalasi.
+
+Untuk masuk ke **Panel Operator** pada instalasi baru, baca email dan kata sandi awal dengan `sudo cat /opt/zcloud/admin.credentials`, lalu masuk melalui halaman login dan buka `/panel`. File kredensial hanya bisa dibaca root. Simpan kredensial di tempat aman dan hapus file tersebut setelah disalin. Instalasi ulang mempertahankan akun operator yang sudah ada.
 
 ### Perbarui instalasi yang sudah ada
 
@@ -49,32 +51,17 @@ Jalankan `pnpm dev:api` dan `pnpm dev:web` pada terminal terpisah. Buka `http://
 
 Daftar dan masuk melalui web. Pelanggan dapat melihat paket, mengajukan trial Play, atau membeli paket melalui Midtrans jika pembayaran telah diaktifkan. Permintaan trial Play masih menunggu penyiapan instance.
 
-Untuk memberi akses operator, buat satu akun lewat web lalu jalankan perintah berikut dari `/opt/zcloud`. Ganti alamat contoh dengan email akun operator.
-
-```bash
-sudo docker compose exec api pnpm --filter @zcloud/database exec tsx prisma/promote.ts operator@example.com
-```
-
-Untuk deployment domain, tambahkan opsi `-f compose.yml -f compose.https.yml` setelah `docker compose`. Masuk dengan akun tersebut dan buka `/panel`. Gunakan `/healthz` untuk memeriksa API dan koneksi database.
-
-### Hubungkan panel pelanggan ke node
-
-Jalankan agent di host VPS dengan akun operator yang sama dengan CLI engine. Jika sebelumnya menjalankan CLI melalui sudo:
-
-```bash
-sudo install -d -m 0750 -o root -g 1000 /var/lib/zcloud-agent
-sudo env ZCLOUD_AGENT_GROUP=1000 "$(command -v node)" engine/agent.mjs
-```
-
-Biarkan agent berjalan. Agent menggunakan database SQLite operator dan menerima operasi melalui soket Unix di direktori tadi. API Docker mengakses soket tersebut sebagai grup 1000. Untuk database node yang disimpan di lokasi khusus, teruskan `ZCLOUD_STATE_DIR` yang sama saat menjalankan agent.
-
-Di `/panel`, pilih instance yang sudah dibuat lewat CLI, isi nama dan email akun pelanggan, lalu tautkan. Pelanggan dapat membuka **Instance Saya** untuk melihat status, resource, log read-only, mengatur daya, dan pairing. QR web memerlukan image WhatsApp terbaru. Identitas generasi mesin dibuat otomatis untuk instance lama saat engine membaca database.
+Di `/panel`, operator dapat menautkan instance lama ke akun pelanggan. Pelanggan dapat membuka **Instance Saya** untuk melihat status, resource, dan log, mengatur daya, serta melakukan pairing lewat QR atau kode. Hubungkan setiap akun WhatsApp dari menu **Perangkat tertaut** di ponsel.
 
 ### Aktifkan pembelian otomatis
 
-Jalankan agent, build image WhatsApp, dan pastikan node memiliki kapasitas untuk paket yang dijual. Samakan batas paket CLI dan katalog PostgreSQL untuk Starter (500 millicore, 512 MiB), Medium (1000 millicore, 1024 MiB), dan High (2000 millicore, 2048 MiB).
+Saat instalasi dengan domain, berikan Server Key Midtrans melalui file privat. Mode Sandbox atau produksi mengikuti jenis kunci. Midtrans memerlukan Payment Notification URL publik di dashboard merchant.
 
-Untuk menguji Midtrans Sandbox, isi `ZCLOUD_MIDTRANS_SERVER_KEY` di `/opt/zcloud/.env` dengan Server Key Sandbox dan biarkan `ZCLOUD_MIDTRANS_PRODUCTION=false`. Jalankan ulang installer. Di Midtrans, atur Payment Notification URL ke `https://domain-zcloud.example/api/billing/webhooks/midtrans`. Gunakan domain deployment yang dapat diakses dari Midtrans. Uji dengan transaksi sandbox sebelum mengganti kunci dan mode ke produksi.
+```bash
+sudo bash install.sh --domain zcloud.example.com --midtrans-key-file /root/midtrans.key
+```
+
+Atur Payment Notification URL di Midtrans ke `https://zcloud.example.com/api/billing/webhooks/midtrans` dan uji pembayaran di Sandbox sebelum beralih ke produksi. Instalasi berikutnya mempertahankan kunci yang tersimpan.
 
 Checkout memeriksa kapasitas saat tautan dibuat. Setelah webhook diverifikasi ke Midtrans, pesanan dibayar masuk antrean provisioning. Instance muncul di **Instance Saya** setelah runtime sehat, dan masa aktif dimulai saat itu. Pelanggan kemudian melakukan pairing WhatsApp. Instance otomatis dihentikan setelah masa aktif berakhir. Jika kapasitas habis setelah pelanggan membayar, permintaan refund muncul di panel operator untuk diproses di Midtrans.
 
@@ -91,21 +78,16 @@ Setiap paket memberi satu instance dan satu sesi WhatsApp saat sudah diprovision
 
 ## Sistem node dan paket
 
-Jalankan dari checkout di Linux atau VPS dengan Node.js 24 dan akses operator ke Docker Engine. Gunakan akun dan konteks Docker yang sama pada setiap perintah. Engine menolak pendaftaran node jika Docker tidak mendukung batas CPU, RAM, swap dan PID. Installer web tetap bisa dijalankan terpisah.
-
-Contoh berikut menyisihkan alokasi uji untuk dua instance. Masukkan kapasitas yang ingin dialokasikan ke bot setelah menyisihkan kebutuhan sistem dan web. Satuan CPU adalah millicore. Nilai 500 setara 0,5 vCPU.
+Installer membuat node lokal dengan anggaran awal 75% CPU dan menyisihkan minimal 768 MiB RAM untuk sistem dan web. Anggaran node dan paket yang sudah dikonfigurasi tetap dipakai. Untuk memeriksa kapasitas setelah instalasi:
 
 ```bash
-node engine/cli.mjs runtime build whatsapp
-node engine/cli.mjs node set lokal --cpu-milli 1000 --memory-mib 1024
-node engine/cli.mjs plan set starter --cpu-milli 500 --memory-mib 512
-node engine/cli.mjs instance create bot-qr --plan starter
-node engine/cli.mjs instance create bot-kode --plan starter
-node engine/cli.mjs node status
-node engine/cli.mjs instance stats bot-qr
+cd /opt/zcloud
+sudo docker compose exec -T agent node engine/cli.mjs node status
 ```
 
-Dengan kapasitas tersebut, instance ketiga ditolak. Instance yang berhenti tetap memegang CPU dan RAM yang dialokasikan. Perubahan paket berlaku untuk instance baru. Docker memberi setiap instance volume sesi, jaringan sendiri, dan batas log. Kuota disk per instance belum tersedia.
+Untuk menjalankan contoh CLI dari checkout secara langsung, gunakan Node.js 24, Linux, serta akun dan konteks Docker yang sama dengan installer. Database engine berada di direktori state operator. Pada instalasi sudo standar lokasinya `/root/.local/state/zcloud`. Gunakan `ZCLOUD_STATE_DIR` saat instalasi jika instalasi lama memakai direktori berbeda.
+
+Instance yang berhenti tetap memegang CPU dan RAM yang dialokasikan. Perubahan paket berlaku untuk instance baru. Docker memberi setiap instance volume sesi, jaringan sendiri, dan batas log. Kuota disk per instance belum tersedia.
 
 ### Pairing WhatsApp dari terminal
 

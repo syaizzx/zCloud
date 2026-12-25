@@ -8,6 +8,7 @@ import { applyDesired, containerId, docker, inspectContainer, physicalCapacity, 
 const help = `zCloud node engine (akses operator Docker)
   node set ID --cpu-milli NUM --memory-mib NUM
   node status
+  node bootstrap
   plan set ID --cpu-milli NUM --memory-mib NUM
   plan list
   runtime build [whatsapp|smoke]
@@ -118,6 +119,25 @@ function main(argv) {
   process.umask(0o077);
   const db = openStore(path);
   try {
+    if (group === 'node' && action === 'bootstrap' && !raw.length) {
+      const physical = physicalCapacity();
+      const existing = db.prepare('SELECT * FROM node WHERE id = 1').get();
+      if (!existing) {
+        const cpu = physical.cpu_milli - Math.max(250, Math.ceil(physical.cpu_milli / 4));
+        const memory = Math.max(0, physical.memory_mib - Math.max(768, Math.ceil(physical.memory_mib / 4)));
+        saveNode(db, 'lokal', cpu, memory, physical);
+      } else if (existing.engine_id !== physical.engine_id) {
+        throw new Error('Database node ini terdaftar pada Docker Engine lain.');
+      }
+      const seed = db.prepare('INSERT OR IGNORE INTO plans VALUES (?, ?, ?)');
+      atomic(db, () => {
+        seed.run('play', 250, 256);
+        seed.run('starter', 500, 512);
+        seed.run('medium', 1000, 1024);
+        seed.run('high', 2000, 2048);
+      });
+      return show(getNode(db));
+    }
     if (group === 'node' && action === 'set') {
       const options = args(raw, resourceOptions);
       return show(saveNode(db, options.identifier, amount(options['cpu-milli'], 'CPU millicore', 1),

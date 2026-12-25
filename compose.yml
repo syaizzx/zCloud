@@ -21,6 +21,30 @@ services:
       retries: 10
       start_period: 10s
 
+  agent:
+    build:
+      context: .
+      dockerfile: engine/Dockerfile
+    restart: unless-stopped
+    init: true
+    security_opt: [no-new-privileges:true]
+    network_mode: none
+    pids_limit: 64
+    mem_limit: 160m
+    environment:
+      ZCLOUD_AGENT_SOCKET: /run/zcloud-agent/agent.sock
+      ZCLOUD_AGENT_GROUP: "1000"
+      ZCLOUD_STATE_DIR: /var/lib/zcloud-engine
+    volumes:
+      - "${ZCLOUD_AGENT_DIR:-./.agent}:/run/zcloud-agent"
+      - "${ZCLOUD_STATE_DIR:-./.engine}:/var/lib/zcloud-engine"
+      - "${ZCLOUD_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock"
+    healthcheck:
+      test: ["CMD", "node", "-e", "const r=require('node:http').get({socketPath:process.env.ZCLOUD_AGENT_SOCKET,path:'/healthz',timeout:2000},s=>{s.resume();if(s.statusCode!==200)process.exitCode=1}); r.on('timeout',()=>r.destroy()); r.on('error',()=>{process.exitCode=1})"]
+      interval: 5s
+      timeout: 3s
+      retries: 8
+
   api:
     build:
       context: .
@@ -32,6 +56,8 @@ services:
     mem_limit: 256m
     pids_limit: 96
     depends_on:
+      agent:
+        condition: service_healthy
       postgres:
         condition: service_healthy
     environment:
@@ -44,7 +70,7 @@ services:
       ZCLOUD_AGENT_SOCKET: "/run/zcloud-agent/agent.sock"
       DATABASE_URL: "postgresql://${POSTGRES_USER:-zcloud}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-zcloud}?schema=public"
     volumes:
-      - "${ZCLOUD_AGENT_DIR:-/var/lib/zcloud-agent}:/run/zcloud-agent:ro"
+      - "${ZCLOUD_AGENT_DIR:-./.agent}:/run/zcloud-agent:ro"
     networks:
       - default
       - internal

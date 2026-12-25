@@ -3,6 +3,9 @@
 !pnpm-workspace.yaml
 !pnpm-lock.yaml
 !tsconfig.base.json
+!engine/
+!engine/*.mjs
+!engine/start-agent.sh
 !apps/
 !apps/**
 !packages/

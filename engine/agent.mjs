@@ -42,6 +42,7 @@ const server = createServer(async (request, response) => {
     response.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     response.end(JSON.stringify(value));
   };
+  if (request.method === 'GET' && request.url === '/healthz') return send(200, { status: 'ok' });
   if (request.method !== 'POST' || request.url !== '/instance') return send(404, { error: 'not_found' });
 
   let input;
