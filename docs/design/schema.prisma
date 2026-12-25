@@ -1,0 +1,318 @@
+// Draft Prisma Schema — zCloud Web (PostgreSQL internal via Docker Compose)
+// Tahap 1 (aktif pertama): User, Session, Plan
+// Tahap 2 (billing & trial Play): TrialClaim, Order, Subscription, Invoice, Payment, Refund, WebhookEvent, AuditLog
+//
+// Catatan:
+// - Gunakan integer untuk nominal Rupiah (priceIDR, amountIDR).
+// - Semua timestamp dalam UTC (timestamptz).
+// - Jangan menyimpan credential/session WhatsApp dalam plaintext di tabel ini.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// ENUMS
+// ============================================================================
+
+enum UserRole {
+  CUSTOMER
+  ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum TrialStatus {
+  ACTIVE
+  EXPIRED
+  CONVERTED
+}
+
+enum OrderType {
+  NEW
+  RENEWAL
+  UPGRADE
+}
+
+enum OrderStatus {
+  PENDING
+  PAID
+  CANCELLED
+  EXPIRED
+  REFUND_PENDING
+}
+
+enum SubscriptionStatus {
+  PENDING
+  ACTIVE
+  EXPIRED
+  SUSPENDED
+  TERMINATED
+}
+
+enum InvoiceStatus {
+  PENDING
+  PAID
+  EXPIRED
+  CANCELLED
+  REFUNDED
+}
+
+enum PaymentStatus {
+  PENDING
+  SETTLED
+  FAILED
+  EXPIRED
+  REFUNDED
+}
+
+enum RefundStatus {
+  PENDING
+  PROCESSING
+  SUCCEEDED
+  FAILED
+}
+
+// ============================================================================
+// TAHAP 1 — AKUN, SESI LOGIN & PAKET
+// ============================================================================
+
+model User {
+  id              String     @id @default(cuid())
+  name            String
+  email           String     @unique
+  passwordHash    String
+  role            UserRole   @default(CUSTOMER)
+  status          UserStatus @default(ACTIVE)
+  emailVerifiedAt DateTime?
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  sessions      Session[]
+  trialClaim    TrialClaim?
+  orders        Order[]
+  subscriptions Subscription[]
+  invoices      Invoice[]
+  auditLogs     AuditLog[]     @relation("AuditActor")
+
+  @@index([status])
+  @@map("users")
+}
+
+model Session {
+  id         String    @id @default(cuid())
+  userId     String
+  // Simpan hash SHA-256 dari token acak; token mentah hanya dikirim via cookie HttpOnly.
+  tokenHash  String    @unique
+  ipAddress  String?
+  userAgent  String?
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+  lastSeenAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@map("sessions")
+}
+
+model Plan {
+  id           String   @id @default(cuid())
+  slug         String   @unique // "play", "starter", "medium", "high"
+  name         String
+  description  String
+  priceIDR     Int      // 0 untuk Play, 45000 untuk Starter, dst.
+  durationDays Int      // 3 untuk Play, 30 untuk bulanan
+  cpuMilli     Int      // 250 = 0.25 vCPU, 500 = 0.5 vCPU, 1000 = 1 vCPU
+  memoryMiB    Int      // 256, 512, 1024, 2048
+  storageMiB   Int      @default(1024)
+  maxSessions  Int      @default(1)
+  isTrial      Boolean  @default(false)
+  isFeatured   Boolean  @default(false)
+  isActive     Boolean  @default(true)
+  sortOrder    Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  orders        Order[]
+  subscriptions Subscription[]
+
+  @@index([isActive, sortOrder])
+  @@map("plans")
+}
+
+// ============================================================================
+// TAHAP 2 — STATUS TRIAL PLAY, LANGGANAN, INVOICE & PEMBAYARAN
+// ============================================================================
+
+model TrialClaim {
+  id             String      @id @default(cuid())
+  userId         String      @unique // 1 akun maksimal 1x klaim trial Play
+  subscriptionId String?     @unique
+  status         TrialStatus @default(ACTIVE)
+  claimedAt      DateTime    @default(now())
+  expiresAt      DateTime
+  convertedAt    DateTime?
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+
+  @@index([status, expiresAt])
+  @@map("trial_claims")
+}
+
+model Order {
+  id             String      @id @default(cuid())
+  userId         String
+  planId         String
+  subscriptionId String?
+  type           OrderType   @default(NEW)
+  status         OrderStatus @default(PENDING)
+  amountIDR      Int
+  idempotencyKey String      @unique
+  reservedUntil  DateTime?   // TTL reservasi kapasitas VPS saat checkout
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Restrict)
+  plan         Plan          @relation(fields: [planId], references: [id], onDelete: Restrict)
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  invoice      Invoice?
+
+  @@index([userId, createdAt])
+  @@index([status, reservedUntil])
+  @@map("orders")
+}
+
+model Subscription {
+  id          String             @id @default(cuid())
+  userId      String
+  planId      String
+  label       String?            // Nama ramah bot dari customer, mis. "CS Toko Utama"
+  status      SubscriptionStatus @default(PENDING)
+  startsAt    DateTime?
+  expiresAt   DateTime?
+  graceEndsAt DateTime?          // Usulan: expiresAt + 7 hari
+  suspendedAt DateTime?
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  user       User        @relation(fields: [userId], references: [id], onDelete: Restrict)
+  plan       Plan        @relation(fields: [planId], references: [id], onDelete: Restrict)
+  trialClaim TrialClaim?
+  orders     Order[]
+  invoices   Invoice[]
+
+  @@index([userId, status])
+  @@index([status, expiresAt])
+  @@map("subscriptions")
+}
+
+model Invoice {
+  id             String        @id @default(cuid())
+  number         String        @unique // Contoh: "INV-2026-0001"
+  userId         String
+  orderId        String        @unique
+  subscriptionId String?
+  amountIDR      Int
+  status         InvoiceStatus @default(PENDING)
+  dueAt          DateTime
+  paidAt         DateTime?
+  expiredAt      DateTime?
+  cancelledAt    DateTime?
+  refundedAt     DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Restrict)
+  order        Order         @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  payments     Payment[]
+
+  @@index([userId, status])
+  @@index([status, dueAt])
+  @@map("invoices")
+}
+
+model Payment {
+  id          String        @id @default(cuid())
+  invoiceId   String
+  provider    String        // "midtrans"
+  externalId  String        // ID transaksi/order dari provider
+  method      String?       // "qris", "bca_va", dll.
+  amountIDR   Int
+  status      PaymentStatus @default(PENDING)
+  checkoutUrl String?
+  paidAt      DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  refund  Refund?
+
+  @@unique([provider, externalId])
+  @@index([invoiceId, status])
+  @@map("payments")
+}
+
+model Refund {
+  id               String       @id @default(cuid())
+  paymentId        String       @unique // Maksimal 1 permintaan refund penuh per pembayaran
+  reason           String       // Contoh: "CAPACITY_FULL"
+  amountIDR        Int
+  status           RefundStatus @default(PENDING)
+  providerRefundId String?      @unique
+  lastError        String?
+  processedAt      DateTime?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@index([status])
+  @@map("refunds")
+}
+
+model WebhookEvent {
+  id          String    @id @default(cuid())
+  provider    String
+  eventKey    String    // ID event / kombinasi orderId+status+timestamp unik dari provider
+  eventType   String
+  payloadHash String
+  processedAt DateTime?
+  error       String?
+  createdAt   DateTime  @default(now())
+
+  @@unique([provider, eventKey])
+  @@map("webhook_events")
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  action     String   // Contoh: "auth.login", "billing.refund.requested"
+  targetType String?
+  targetId   String?
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  actor User? @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([actorId, createdAt])
+  @@index([targetType, targetId])
+  @@map("audit_logs")
+}
+
+// Tahap 3 (mengikuti ROADMAP.md):
+// - Instance      (subscriptionId, runtimeId, imageVersion, desiredState, observedState)
+// - BotSession    (instanceId, connectionStatus, encryptedStorageRef)
+// - ProvisionJob  (instanceId, type, status, attempts, error)
