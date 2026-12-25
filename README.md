@@ -1,27 +1,25 @@
 # zCloud
 
-zCloud adalah platform hosting bot WhatsApp untuk satu VPS. Web mencakup halaman produk, paket, masuk, dan daftar. Autentikasi pelanggan, aktivasi paket, dan pembayaran mengikuti [roadmap](ROADMAP.md). Engine node dan runtime WhatsApp dapat dijalankan terpisah dari antarmuka web.
+zCloud menjalankan hosting WhatsApp bot di satu VPS. Landing page, akun, dashboard, billing, dan panel operator memakai Next.js dan Tailwind. Fastify menangani API dengan PostgreSQL dan Prisma. Engine WhatsApp tetap bisa dijalankan dari CLI operator.
 
 ## Instalasi
 
-### VPS Ubuntu 24.04
-
-Jika Git belum tersedia, pasang dengan `sudo apt update && sudo apt install -y git`. Kemudian ambil repositori publik:
+Pada Ubuntu 24.04, siapkan Git lalu ambil repositori:
 
 ```bash
 git clone https://github.com/syaizzx/zCloud.git
 cd zCloud
 ```
 
-Pilih satu mode dan jalankan perintahnya dari folder `zCloud`.
-
 | Mode | Perintah | Akses |
 |---|---|---|
-| Lokal | `sudo bash install.sh --port 3000` | `http://127.0.0.1:3000` dari VPS |
-| IPv4 publik | `sudo bash install.sh --public-ip --port 3000` | HTTP melalui alamat IPv4 publik VPS dan port 3000 |
-| Domain HTTPS | `sudo bash install.sh --domain zcloud.example.com` | HTTPS melalui domain yang diarahkan ke VPS |
+| Lokal | `sudo bash install.sh --port 3000` | `http://127.0.0.1:3000` dari VPS, termasuk fitur akun |
+| IPv4 publik | `sudo bash install.sh --public-ip --port 3000` | Landing page HTTP lewat IPv4 publik dan port 3000 |
+| Domain HTTPS | `sudo bash install.sh --domain zcloud.example.com` | Web publik dan fitur akun lewat HTTPS |
 
-Untuk IPv4 publik, izinkan TCP pada port yang dipilih di firewall dan security group VPS. Untuk HTTPS, ganti domain contoh, arahkan DNS ke VPS, dan izinkan TCP 80/443. Caddy mengelola sertifikat HTTPS. Installer menyiapkan Docker Engine, Compose v2, dan curl jika diperlukan serta menyimpan konfigurasi deployment di `/opt/zcloud`.
+Untuk IPv4 publik, izinkan TCP pada port yang dipilih di firewall dan security group. Untuk HTTPS, ganti domain contoh, arahkan DNS ke VPS, dan izinkan TCP 80/443. Gunakan URL domain yang ditetapkan di installer untuk mendaftar dan masuk.
+
+Installer membangun web dan API, menyiapkan PostgreSQL di jaringan internal, menjalankan migration Prisma, dan menambahkan katalog awal. Konfigurasi di `/opt/zcloud/.env` memuat kredensial PostgreSQL. Database tersimpan di volume `pg_data`. Simpan backup database sebelum melakukan pembaruan deployment yang sudah menyimpan data pengguna.
 
 ### Perbarui instalasi yang sudah ada
 
@@ -31,18 +29,33 @@ git pull --ff-only
 sudo bash install.sh
 ```
 
-Installer memakai kembali pengaturan akses yang tersimpan dan memperbarui web. Untuk membuka instalasi HTTP lokal ke IP publik, jalankan `sudo bash install.sh --public-ip` dan buka port yang sudah dikonfigurasi di firewall. Gunakan `--dir` jika instalasi awal memakai folder khusus.
+Opsi akses yang tersimpan digunakan kembali. Untuk mengaktifkan akun publik pada deployment yang sebelumnya memakai IP publik HTTP, arahkan DNS dan jalankan ulang instalasi dengan `sudo bash install.sh --domain zcloud.example.com`. Gunakan `--dir` bila instalasi awal memakai folder khusus.
 
-Untuk memeriksa mode HTTP, jalankan `curl -fsS http://127.0.0.1:3000/healthz`. Untuk localhost atau IP publik, jalankan `sudo docker compose --project-directory /opt/zcloud ps` untuk melihat status container. Untuk mode HTTPS, jalankan dari `/opt/zcloud` dengan konfigurasi tambahan:
+### Pengembangan lokal
+
+Gunakan Node.js 24, pnpm, dan PostgreSQL. Buat database PostgreSQL untuk development, atur `DATABASE_URL`, lalu jalankan:
 
 ```bash
-sudo docker compose -f compose.yml -f compose.https.yml ps
-sudo docker compose -f compose.yml -f compose.https.yml logs --tail=80 proxy
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm db:generate
+pnpm db:migrate
+pnpm db:seed
+pnpm --filter @zcloud/database build
 ```
 
-### Node.js dan Termux
+Jalankan `pnpm dev:api` dan `pnpm dev:web` pada terminal terpisah. Buka `http://127.0.0.1:3000`. Versi web ini membutuhkan dependensi proyek dan database untuk menguji fitur akun.
 
-Dengan Node.js 24, jalankan `node server.mjs` dari checkout lalu buka `http://127.0.0.1:3000`. Web berjalan langsung tanpa Docker dan dependensi npm. Di Termux, pasang Git dan Node.js dengan `pkg install git nodejs-lts`.
+## Akun, billing, dan panel
+
+Daftar dan masuk melalui web. Pelanggan dapat melihat paket, mengajukan trial Play, dan membuat invoice pending. Trial tercatat menunggu penyediaan instance. Integrasi payment gateway dan provisioning bot dari web mengikuti [roadmap](ROADMAP.md).
+
+Untuk memberi akses operator, buat satu akun lewat web lalu jalankan perintah berikut dari `/opt/zcloud`. Ganti alamat contoh dengan email akun operator.
+
+```bash
+sudo docker compose exec api pnpm --filter @zcloud/database exec tsx prisma/promote.ts operator@example.com
+```
+
+Untuk deployment domain, tambahkan opsi `-f compose.yml -f compose.https.yml` setelah `docker compose`. Masuk dengan akun tersebut dan buka `/panel`. Gunakan `/healthz` untuk memeriksa API dan koneksi database.
 
 ## Paket awal
 
@@ -53,7 +66,7 @@ Dengan Node.js 24, jalankan `node server.mjs` dari checkout lalu buka `http://12
 | Medium | Rp89.000/bulan | 1 vCPU | 1 GiB |
 | High | Rp159.000/bulan | 2 vCPU | 2 GiB |
 
-Setiap paket dirancang untuk satu instance dan satu sesi WhatsApp. Katalog web menetapkan desain paket awal. Aktivasi trial dan paket berbayar menunggu integrasi akun dan billing.
+Setiap paket memberi satu instance dan satu sesi WhatsApp saat sudah diprovision.
 
 ## Sistem node dan paket
 
@@ -96,4 +109,4 @@ Setelah terhubung, kirim pesan `faq` dari akun lain ke nomor bot. Gunakan `insta
 - Database disimpan di `~/.local/state/zcloud/node.sqlite` secara default. Gunakan `ZCLOUD_STATE_DIR` untuk menentukan direktori lain. Database node terikat pada satu Docker Engine.
 - Sesi WhatsApp disimpan terenkripsi di volume. Database node memegang kunci sesi. Simpan backup database dan volume dengan akses terbatas, dan lindungi backup kunci secara terpisah. Operator yang memiliki akses Docker dapat membaca konfigurasi container.
 
-Untuk menguji provisioning tanpa akun WhatsApp, bangun image melalui `node engine/cli.mjs runtime build smoke`, lalu buat instance dengan `--runtime smoke`. Runtime node memerlukan Linux dengan Docker. Termux dapat menjalankan landing page seperti pada bagian sebelumnya.
+Untuk menguji provisioning tanpa akun WhatsApp, bangun image melalui `node engine/cli.mjs runtime build smoke`, lalu buat instance dengan `--runtime smoke`. Runtime node memerlukan Linux dengan Docker. Pengujian engine membutuhkan Linux dengan Docker.

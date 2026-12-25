@@ -4,7 +4,7 @@
 
 **Status:** Fondasi web, installer awal, dan pilot engine node | **Target awal:** Ubuntu 24.04 LTS, satu VPS, Docker Compose
 
-Landing page, reverse proxy Caddy, dan health endpoint tersedia. Engine pilot memakai CLI operator dan SQLite untuk satu Docker Engine. CLI menyediakan alokasi CPU/RAM per paket, lifecycle container, dan runtime Baileys. Landing page menampilkan katalog paket serta halaman masuk dan daftar. Integrasi akun, trial, panel operator dan billing masih dalam roadmap. Fase di bawah mencakup integrasi platform berikutnya.
+Landing page, reverse proxy Caddy, dan health endpoint tersedia. Engine pilot memakai CLI operator dan SQLite untuk satu Docker Engine. CLI menyediakan alokasi CPU/RAM per paket, lifecycle container, dan runtime Baileys. Web Next.js menampilkan landing page, akun, dashboard, katalog, invoice pending, dan panel operator. API Fastify dan PostgreSQL/Prisma menyimpan akun, sesi, permintaan trial dan invoice. Penyediaan bot dari web serta pembayaran menyusul pada fase integrasi. Fase di bawah mencakup integrasi platform berikutnya.
 
 ## 1. Visi project
 

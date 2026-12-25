@@ -1,0 +1,409 @@
+import { randomUUID } from 'node:crypto';
+import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
+import cookie from '@fastify/cookie';
+import { prisma, Prisma } from '@zcloud/database';
+import {
+  SESSION_COOKIE_NAME,
+  SESSION_TTL_DAYS,
+  SESSION_TTL_MS,
+  checkRateLimit,
+  createSessionToken,
+  formatInvoiceNumber,
+  getClientIp,
+  hashPassword,
+  hashSessionToken,
+  authEnabled,
+  authOrigin,
+  secureSession,
+  isSameOrigin,
+  sanitizeNextPath,
+  verifyPassword,
+} from './lib/auth.js';
+
+const port = Number(process.env.API_PORT ?? 4000);
+const host = process.env.API_HOST ?? '0.0.0.0';
+
+const app = Fastify({ logger: true, bodyLimit: 16_384 });
+await app.register(cookie);
+
+const fallbackPlans = [
+  { slug: 'play', name: 'Play', description: 'Untuk mencoba pairing dan menjalankan bot ringan.', priceIDR: 0, durationDays: 3, cpuMilli: 250, memoryMiB: 256, maxSessions: 1, isTrial: true, isFeatured: false },
+  { slug: 'starter', name: 'Starter', description: 'Untuk bot balasan otomatis dan kebutuhan harian.', priceIDR: 45000, durationDays: 30, cpuMilli: 500, memoryMiB: 512, maxSessions: 1, isTrial: false, isFeatured: true },
+  { slug: 'medium', name: 'Medium', description: 'Untuk bot dengan lebih banyak percakapan dan fitur.', priceIDR: 89000, durationDays: 30, cpuMilli: 1000, memoryMiB: 1024, maxSessions: 1, isTrial: false, isFeatured: false },
+  { slug: 'high', name: 'High', description: 'Untuk bot dengan beban lebih tinggi dan kebutuhan integrasi.', priceIDR: 159000, durationDays: 30, cpuMilli: 2000, memoryMiB: 2048, maxSessions: 1, isTrial: false, isFeatured: false },
+];
+
+async function getSession(request: FastifyRequest) {
+  const rawToken = request.cookies[SESSION_COOKIE_NAME];
+  if (!authEnabled || !rawToken) return null;
+  const session = await prisma.session.findUnique({
+    where: { tokenHash: hashSessionToken(rawToken) },
+    include: {
+      user: {
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          role: true,
+          status: true,
+          createdAt: true,
+          trialClaim: { select: { status: true, claimedAt: true, expiresAt: true } },
+        },
+      },
+    },
+  });
+  if (!session || session.revokedAt || session.expiresAt <= new Date() || session.user.status !== 'ACTIVE') {
+    return null;
+  }
+  return session;
+}
+
+function setSessionCookie(reply: FastifyReply, rawToken: string) {
+  reply.setCookie(SESSION_COOKIE_NAME, rawToken, {
+    path: '/',
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: secureSession,
+    maxAge: SESSION_TTL_DAYS * 86400,
+  });
+}
+
+app.addHook('onSend', async (_request, reply, payload) => {
+  reply.header('Cache-Control', 'no-store');
+  reply.header('X-Content-Type-Options', 'nosniff');
+  return payload;
+});
+
+app.get('/healthz', async (_request, reply) => {
+  try { await prisma.$queryRaw`SELECT 1`; }
+  catch { return reply.code(503).send({ status: 'unavailable', service: 'zcloud-api' }); }
+  return { status: 'ok', service: 'zcloud-api', uptimeSeconds: Math.floor(process.uptime()) };
+});
+
+app.get('/api/auth/config', async () => ({ enabled: authEnabled, origin: authOrigin }));
+
+app.setErrorHandler((error, request, reply) => {
+  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+    return reply.code(409).send({ error: 'Data ini sudah terdaftar atau sedang diproses.' });
+  }
+  const status = error instanceof Error && 'statusCode' in error ? error.statusCode : undefined;
+  if (typeof status === 'number' && status >= 400 && status < 500) {
+    return reply.code(status).send({ error: 'Permintaan tidak dapat diproses.' });
+  }
+  request.log.error(error);
+  return reply.code(500).send({ error: 'Terjadi kesalahan pada server.' });
+});
+
+async function requestTrial(tx: Prisma.TransactionClient, userId: string, planId: string) {
+  const subscription = await tx.subscription.create({
+    data: { userId, planId, label: 'Trial Play', status: 'PENDING' },
+  });
+  await tx.trialClaim.create({ data: { userId, subscriptionId: subscription.id, status: 'PENDING' } });
+  return subscription;
+}
+
+app.get('/api/plans', async () => {
+  try {
+    const plans = await prisma.plan.findMany({
+      where: { isActive: true },
+      orderBy: { sortOrder: 'asc' },
+      select: {
+        slug: true,
+        name: true,
+        description: true,
+        priceIDR: true,
+        durationDays: true,
+        cpuMilli: true,
+        memoryMiB: true,
+        maxSessions: true,
+        isTrial: true,
+        isFeatured: true,
+      },
+    });
+    return { source: 'postgres', plans: plans.length ? plans : fallbackPlans };
+  } catch {
+    return { source: 'fallback', plans: fallbackPlans };
+  }
+});
+
+app.post<{ Body: { name?: string; email?: string; password?: string; plan?: string } }>(
+  '/api/auth/register',
+  async (request, reply) => {
+    if (!authEnabled) {
+      return reply.code(403).send({ error: 'Akses akun memerlukan HTTPS atau instalasi lokal.' });
+    }
+    if (!isSameOrigin(request)) {
+      return reply.code(403).send({ error: 'Permintaan lintas origin ditolak.' });
+    }
+    const ip = getClientIp(request);
+    if (!checkRateLimit(`reg:${ip}`, 10)) {
+      return reply.code(429).send({ error: 'Terlalu banyak percobaan daftar. Coba lagi nanti.' });
+    }
+
+    const name = typeof request.body?.name === 'string' ? request.body.name.trim() : '';
+    const email = typeof request.body?.email === 'string' ? request.body.email.trim().toLowerCase() : '';
+    const password = typeof request.body?.password === 'string' ? request.body.password : '';
+    const planSlug = typeof request.body?.plan === 'string' ? request.body.plan.trim().toLowerCase() : '';
+
+    if (name.length < 2 || name.length > 80) {
+      return reply.code(400).send({ error: 'Nama lengkap harus antara 2 hingga 80 karakter.' });
+    }
+    if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return reply.code(400).send({ error: 'Masukkan alamat email yang valid.' });
+    }
+    if (password.length < 8 || password.length > 128) {
+      return reply.code(400).send({ error: 'Kata sandi minimal 8 karakter.' });
+    }
+
+    const existing = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+    if (existing) {
+      return reply.code(409).send({ error: 'Email sudah terdaftar. Silakan masuk.' });
+    }
+
+    const passwordHash = await hashPassword(password);
+    const { raw, hash } = createSessionToken();
+    const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
+
+    const result = await prisma.$transaction(async tx => {
+      const user = await tx.user.create({
+        data: { name, email, passwordHash },
+        select: { id: true, name: true, email: true, role: true },
+      });
+      await tx.session.create({
+        data: {
+          userId: user.id,
+          tokenHash: hash,
+          expiresAt,
+          ipAddress: ip,
+          userAgent: String(request.headers['user-agent'] ?? '').slice(0, 250) || null,
+        },
+      });
+      let trialRequested = false;
+      if (planSlug === 'play') {
+        const playPlan = await tx.plan.findUnique({ where: { slug: 'play' } });
+        if (playPlan?.isActive && playPlan.isTrial) {
+          await requestTrial(tx, user.id, playPlan.id);
+          trialRequested = true;
+        }
+      }
+      await tx.auditLog.create({
+        data: { actorId: user.id, action: 'auth.register', targetType: 'User', targetId: user.id },
+      });
+      return { user, trialRequested };
+    });
+
+    setSessionCookie(reply, raw);
+    const redirectTo = planSlug && planSlug !== 'play' ? `/billing?paket=${encodeURIComponent(planSlug)}` : '/dashboard';
+    return reply.code(201).send({ ...result, redirectTo });
+  },
+);
+
+app.post<{ Body: { email?: string; password?: string; next?: string } }>(
+  '/api/auth/login',
+  async (request, reply) => {
+    if (!authEnabled) {
+      return reply.code(403).send({ error: 'Akses akun memerlukan HTTPS atau instalasi lokal.' });
+    }
+    if (!isSameOrigin(request)) {
+      return reply.code(403).send({ error: 'Permintaan lintas origin ditolak.' });
+    }
+    const ip = getClientIp(request);
+    if (!checkRateLimit(`login:${ip}`, 15)) {
+      return reply.code(429).send({ error: 'Terlalu banyak percobaan masuk. Coba lagi nanti.' });
+    }
+
+    const email = typeof request.body?.email === 'string' ? request.body.email.trim().toLowerCase() : '';
+    const password = typeof request.body?.password === 'string' ? request.body.password : '';
+    const nextPath = sanitizeNextPath(request.body?.next);
+    if (email.length > 254 || password.length > 128 || !email || !password) {
+      return reply.code(401).send({ error: 'Email atau kata sandi tidak cocok.' });
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { email },
+      select: { id: true, name: true, email: true, role: true, status: true, passwordHash: true },
+    });
+    const valid = user !== null && user.status === 'ACTIVE' && (await verifyPassword(password, user.passwordHash));
+    if (!valid) {
+      return reply.code(401).send({ error: 'Email atau kata sandi tidak cocok.' });
+    }
+
+    const { raw, hash } = createSessionToken();
+    const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
+    await prisma.$transaction([
+      prisma.session.create({
+        data: {
+          userId: user.id,
+          tokenHash: hash,
+          expiresAt,
+          ipAddress: ip,
+          userAgent: String(request.headers['user-agent'] ?? '').slice(0, 250) || null,
+        },
+      }),
+      prisma.auditLog.create({
+        data: { actorId: user.id, action: 'auth.login', targetType: 'User', targetId: user.id },
+      }),
+    ]);
+
+    setSessionCookie(reply, raw);
+    return reply.send({
+      user: { id: user.id, name: user.name, email: user.email, role: user.role },
+      redirectTo: nextPath,
+    });
+  },
+);
+
+app.post('/api/auth/logout', async (request, reply) => {
+  if (!isSameOrigin(request)) {
+    return reply.code(403).send({ error: 'Permintaan lintas origin ditolak.' });
+  }
+  const rawToken = request.cookies[SESSION_COOKIE_NAME];
+  if (rawToken) {
+    await prisma.session.updateMany({
+      where: { tokenHash: hashSessionToken(rawToken), revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+  }
+  reply.clearCookie(SESSION_COOKIE_NAME, { path: '/', secure: secureSession, httpOnly: true, sameSite: 'lax' });
+  return reply.send({ ok: true, redirectTo: '/masuk' });
+});
+
+app.get('/api/auth/me', async (request, reply) => {
+  const session = await getSession(request);
+  if (!session) return reply.code(401).send({ error: 'Belum masuk.' });
+  return reply.send({ user: session.user });
+});
+
+app.get('/api/billing/overview', async (request, reply) => {
+  const session = await getSession(request);
+  if (!session) return reply.code(401).send({ error: 'Belum masuk.' });
+  const [subscriptions, invoices] = await Promise.all([
+    prisma.subscription.findMany({
+      where: { userId: session.user.id },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        plan: { select: { slug: true, name: true, cpuMilli: true, memoryMiB: true, priceIDR: true, isTrial: true } },
+      },
+    }),
+    prisma.invoice.findMany({
+      where: { userId: session.user.id },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        order: { select: { plan: { select: { slug: true, name: true, durationDays: true } } } },
+      },
+    }),
+  ]);
+  const now = new Date();
+  const statusAt = (status: string, expiresAt?: Date | null) =>
+    status === 'ACTIVE' && expiresAt && expiresAt <= now ? 'EXPIRED' : status;
+  const trial = session.user.trialClaim;
+  return reply.send({
+    user: { ...session.user, trialClaim: trial ? { ...trial, status: statusAt(trial.status, trial.expiresAt) } : null },
+    subscriptions: subscriptions.map(sub => ({ ...sub, status: statusAt(sub.status, sub.expiresAt) })),
+    invoices: invoices.map(inv => ({ ...inv, status: inv.status === 'PENDING' && inv.dueAt <= now ? 'EXPIRED' : inv.status })),
+  });
+});
+
+app.post<{ Body: { plan?: string; idempotencyKey?: string } }>(
+  '/api/billing/orders',
+  async (request, reply) => {
+    if (!authEnabled) {
+      return reply.code(403).send({ error: 'Akses akun memerlukan HTTPS atau instalasi lokal.' });
+    }
+    if (!isSameOrigin(request)) {
+      return reply.code(403).send({ error: 'Permintaan lintas origin ditolak.' });
+    }
+    const session = await getSession(request);
+    if (!session) return reply.code(401).send({ error: 'Belum masuk.' });
+
+    const planSlug = typeof request.body?.plan === 'string' ? request.body.plan.trim().toLowerCase() : '';
+    const idempotencyKey =
+      typeof request.body?.idempotencyKey === 'string' && request.body.idempotencyKey.trim()
+        ? request.body.idempotencyKey.trim().slice(0, 80)
+        : randomUUID();
+
+    const plan = await prisma.plan.findUnique({ where: { slug: planSlug } });
+    if (!plan || !plan.isActive) {
+      return reply.code(404).send({ error: 'Paket tidak ditemukan.' });
+    }
+
+    if (plan.isTrial) {
+      const existingTrial = await prisma.trialClaim.findUnique({ where: { userId: session.user.id } });
+      if (existingTrial) {
+        return reply.code(409).send({ error: 'Akun Anda sudah pernah menggunakan trial Play.' });
+      }
+      const subscription = await prisma.$transaction(async tx => {
+        const sub = await requestTrial(tx, session.user.id, plan.id);
+        await tx.auditLog.create({
+          data: { actorId: session.user.id, action: 'trial.play.requested', targetType: 'Subscription', targetId: sub.id },
+        });
+        return sub;
+      });
+      return reply.code(201).send({ type: 'trial', subscription });
+    }
+
+    const existingOrder = await prisma.order.findUnique({
+      where: { userId_idempotencyKey: { userId: session.user.id, idempotencyKey } },
+      include: { invoice: true },
+    });
+    if (existingOrder) {
+      if (existingOrder.planId !== plan.id) return reply.code(409).send({ error: 'Referensi pesanan sudah dipakai untuk paket lain.' });
+      return reply.send({ type: 'invoice', order: existingOrder, invoice: existingOrder.invoice });
+    }
+
+    const dueAt = new Date(Date.now() + 24 * 60 * 60_000);
+    const created = await prisma.$transaction(async tx => {
+      const order = await tx.order.create({
+        data: {
+          userId: session.user.id,
+          planId: plan.id,
+          type: 'NEW',
+          status: 'PENDING',
+          amountIDR: plan.priceIDR,
+          idempotencyKey,
+        },
+      });
+      const invoice = await tx.invoice.create({
+        data: {
+          number: formatInvoiceNumber(),
+          userId: session.user.id,
+          orderId: order.id,
+          amountIDR: plan.priceIDR,
+          status: 'PENDING',
+          dueAt,
+        },
+      });
+      await tx.auditLog.create({
+        data: { actorId: session.user.id, action: 'billing.invoice.created', targetType: 'Invoice', targetId: invoice.id },
+      });
+      return { order, invoice };
+    });
+
+    return reply.code(201).send({ type: 'invoice', ...created });
+  },
+);
+
+app.get('/api/operator/overview', async (request, reply) => {
+  const session = await getSession(request);
+  if (!session) return reply.code(401).send({ error: 'Belum masuk.' });
+  if (session.user.role !== 'ADMIN') return reply.code(403).send({ error: 'Akses operator diperlukan.' });
+  const [customers, activePlans, pendingTrials, pendingInvoices] = await Promise.all([
+    prisma.user.count({ where: { role: 'CUSTOMER' } }),
+    prisma.plan.count({ where: { isActive: true } }),
+    prisma.trialClaim.count({ where: { status: 'PENDING' } }),
+    prisma.invoice.count({ where: { status: 'PENDING', dueAt: { gt: new Date() } } }),
+  ]);
+  return { user: session.user, customers, activePlans, pendingTrials, pendingInvoices };
+});
+
+app.listen({ port, host }).catch((err: unknown) => {
+  app.log.error(err);
+  process.exit(1);
+});
+
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.once(signal, async () => {
+    await app.close();
+    await prisma.$disconnect();
+  });
+}

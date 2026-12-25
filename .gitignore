@@ -5,3 +5,8 @@ node_modules/
 *.log
 .install.lock
 .zcloud-install
+
+.next/
+dist/
+*.tsbuildinfo
+next-env.d.ts
