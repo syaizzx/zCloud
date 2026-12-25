@@ -26,6 +26,8 @@ enum TrialStatus {
   ACTIVE
   EXPIRED
   CONVERTED
+  APPROVED
+  REJECTED
 }
 
 enum OrderType {
@@ -144,6 +146,7 @@ model TrialClaim {
   subscriptionId String?     @unique
   status         TrialStatus @default(PENDING)
   claimedAt      DateTime    @default(now())
+  updatedAt      DateTime    @default(now()) @updatedAt
   expiresAt      DateTime?
   convertedAt    DateTime?
 

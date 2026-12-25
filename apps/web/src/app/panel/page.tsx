@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { Link2, Server } from 'lucide-react';
 import { AppShell } from '@/components/app-shell';
+import { OperatorReviews, type ReviewQueue } from '@/components/operator-reviews';
 import { StatusBadge } from '@/components/status-badge';
 import { formatCpu, formatIDR, formatRam } from '@/lib/format';
 import { panelRequest, type Instance, type PanelUser } from '@/lib/instances';
@@ -27,6 +28,7 @@ export default function OperatorPanel() {
   const router = useRouter();
   const [metrics, setMetrics] = useState<Overview>();
   const [inventory, setInventory] = useState<Inventory>();
+  const [reviews, setReviews] = useState<ReviewQueue>();
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -38,7 +40,12 @@ export default function OperatorPanel() {
     try {
       const overview = await panelRequest<Overview>('/api/operator/overview');
       setMetrics(overview);
-      setInventory(await panelRequest<Inventory>('/api/operator/instances'));
+      const [items, queue] = await Promise.all([
+        panelRequest<Inventory>('/api/operator/instances'),
+        panelRequest<ReviewQueue>('/api/operator/reviews'),
+      ]);
+      setInventory(items);
+      setReviews(queue);
     } catch (reason) {
       const failure = reason as Error & { status?: number };
       if (failure.status === 401) router.replace('/masuk?next=/panel');
@@ -47,6 +54,20 @@ export default function OperatorPanel() {
   }, [router]);
 
   useEffect(() => { void load(); }, [load]);
+
+  async function decide(resource: 'trial' | 'invoice', id: string, decision: 'approve' | 'reject') {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await panelRequest(`/api/operator/reviews/${resource}/${id}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ decision }),
+      });
+      setNotice(decision === 'approve' ? 'Pengajuan disetujui. Bot akan dibuat otomatis.' : 'Pengajuan ditolak.');
+      await load();
+    } catch (reason) { setError((reason as Error).message); }
+    finally { setBusy(false); }
+  }
 
   async function assign(event: FormEvent) {
     event.preventDefault();
@@ -69,7 +90,7 @@ export default function OperatorPanel() {
     <AppShell userName={metrics?.user.name ?? 'zCloud'} userEmail={metrics?.user.email ?? ''} operator={Boolean(metrics)}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div><h1 className="text-2xl font-semibold tracking-tight">Panel Operator</h1>
-          <p className="mt-1 text-sm text-slate-600">Kelola penautan instance dan lihat ringkasan operasional.</p></div>
+          <p className="mt-1 text-sm text-slate-600">Tinjau pengajuan pelanggan dan kelola instance.</p></div>
         {inventory && <StatusBadge label={inventory.agentOnline ? 'Agent terhubung' : 'Agent belum terhubung'} tone={inventory.agentOnline ? 'ok' : 'warn'} />}
       </div>
       {error && <p role="alert" className="mt-4 rounded-xl bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
@@ -86,6 +107,7 @@ export default function OperatorPanel() {
             </div>
           ))}
         </dl>
+        {reviews && <OperatorReviews queue={reviews} busy={busy} decide={decide} />}
         {metrics.refunds?.length > 0 && (
           <section className="mb-4 rounded-2xl border border-slate-200 bg-white p-5">
             <h2 className="font-semibold">Pengembalian dana menunggu operator</h2>

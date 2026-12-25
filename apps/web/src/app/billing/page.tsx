@@ -181,7 +181,7 @@ export default function BillingPage() {
                 {busySlug === plan.slug
                   ? 'Memproses...'
                   : plan.isTrial
-                    ? trialClaimed ? 'Sudah diklaim' : 'Ajukan Trial Play'
+                    ? overview?.user.trialClaim?.status === 'REJECTED' ? 'Trial ditolak' : trialClaimed ? 'Sudah diklaim' : 'Ajukan Trial Play'
                     : `${overview?.checkoutEnabled ? 'Beli' : 'Buat Invoice'} ${plan.name}`}
               </button>
             </article>

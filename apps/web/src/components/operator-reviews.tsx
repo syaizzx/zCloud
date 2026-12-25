@@ -1,0 +1,58 @@
+'use client';
+
+import { StatusBadge } from '@/components/status-badge';
+import { formatIDR } from '@/lib/format';
+
+type Customer = { name: string; email: string };
+type Resource = 'trial' | 'invoice';
+type Decision = 'approve' | 'reject';
+
+export type ReviewQueue = {
+  trials: { id: string; status: 'PENDING' | 'APPROVED'; user: Customer }[];
+  invoices: { id: string; number: string; amountIDR: number; user: Customer; order: { plan: { name: string } } }[];
+  manualInvoicesEnabled: boolean;
+};
+
+export function OperatorReviews({ queue, busy, decide }: {
+  queue: ReviewQueue;
+  busy: boolean;
+  decide: (resource: Resource, id: string, decision: Decision) => Promise<void>;
+}) {
+  const rows = [
+    ...queue.trials.map(trial => ({ ...trial, resource: 'trial' as const, label: 'Trial Play', reference: '' })),
+    ...queue.invoices.map(invoice => ({ ...invoice, resource: 'invoice' as const, status: 'PENDING',
+      label: invoice.order.plan.name, reference: `${invoice.number} · ${formatIDR(invoice.amountIDR)}` })),
+  ];
+
+  return (
+    <section className="mb-4 rounded-2xl border border-slate-200 bg-white p-5">
+      <h2 className="font-semibold">Pengajuan pelanggan</h2>
+      <p className="mt-1 text-sm text-slate-500">
+        {queue.manualInvoicesEnabled ? 'Tinjau trial atau konfirmasi invoice setelah dana diterima.' : 'Tinjau trial. Invoice dibayar melalui Midtrans.'}
+      </p>
+      {rows.length ? (
+        <ul className="mt-2 divide-y divide-slate-100">
+          {rows.map(row => (
+            <li key={`${row.resource}-${row.id}`} className="flex flex-wrap items-center justify-between gap-3 py-3">
+              <div>
+                <p className="text-sm font-semibold">{row.label}{row.reference && ` · ${row.reference}`}</p>
+                <p className="break-all text-xs text-slate-500">{row.user.name} · {row.user.email}</p>
+              </div>
+              {row.status === 'APPROVED' ? <StatusBadge label="Menyiapkan bot" tone="info" /> : (
+                <div className="flex gap-2">
+                  <button type="button" disabled={busy} className="rounded-lg border border-slate-200 px-3 py-2 text-sm disabled:opacity-50"
+                    onClick={() => void decide(row.resource, row.id, 'reject')}>Tolak</button>
+                  <button type="button" disabled={busy} className="rounded-lg bg-[#1948c8] px-3 py-2 text-sm text-white disabled:opacity-50"
+                    onClick={() => {
+                      if (row.resource === 'invoice' && !window.confirm(`Konfirmasi dana sudah diterima untuk ${row.reference}?`)) return;
+                      void decide(row.resource, row.id, 'approve');
+                    }}>{row.resource === 'invoice' ? 'Konfirmasi bayar' : 'Terima trial'}</button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : <p className="mt-3 text-sm text-slate-500">Belum ada pengajuan menunggu.</p>}
+    </section>
+  );
+}
