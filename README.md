@@ -57,6 +57,19 @@ sudo docker compose exec api pnpm --filter @zcloud/database exec tsx prisma/prom
 
 Untuk deployment domain, tambahkan opsi `-f compose.yml -f compose.https.yml` setelah `docker compose`. Masuk dengan akun tersebut dan buka `/panel`. Gunakan `/healthz` untuk memeriksa API dan koneksi database.
 
+### Hubungkan panel pelanggan ke node
+
+Jalankan agent di host VPS dengan akun operator yang sama dengan CLI engine. Jika sebelumnya menjalankan CLI melalui sudo:
+
+```bash
+sudo install -d -m 0750 -o root -g 1000 /var/lib/zcloud-agent
+sudo env ZCLOUD_AGENT_GROUP=1000 "$(command -v node)" engine/agent.mjs
+```
+
+Biarkan agent berjalan. Agent menggunakan database SQLite operator dan menerima operasi melalui soket Unix di direktori tadi. API Docker mengakses soket tersebut sebagai grup 1000. Untuk database node yang disimpan di lokasi khusus, teruskan `ZCLOUD_STATE_DIR` yang sama saat menjalankan agent.
+
+Di `/panel`, pilih instance yang sudah dibuat lewat CLI, isi nama dan email akun pelanggan, lalu tautkan. Pelanggan dapat membuka **Instance Saya** untuk melihat status, resource, log read-only, mengatur daya, dan pairing. QR web memerlukan image WhatsApp terbaru. Identitas generasi mesin dibuat otomatis untuk instance lama saat engine membaca database. Penautan paket berbayar dan trial ke provisioning otomatis masih mengikuti roadmap.
+
 ## Paket awal
 
 | Paket | Harga | CPU | RAM |

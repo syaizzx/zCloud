@@ -88,6 +88,7 @@ model User {
   trialClaim    TrialClaim?
   orders        Order[]
   subscriptions Subscription[]
+  managedInstances ManagedInstance[]
   invoices      Invoice[]
   auditLogs     AuditLog[]     @relation("AuditActor")
 
@@ -294,4 +295,19 @@ model AuditLog {
   @@index([actorId, createdAt])
   @@index([targetType, targetId])
   @@map("audit_logs")
+}
+
+model ManagedInstance {
+  id             String   @id @default(cuid())
+  ownerId        String
+  engineId       String
+  engineIdentity String   @unique
+  name           String
+  runtime        String
+  createdAt      DateTime @default(now())
+
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+
+  @@index([ownerId])
+  @@map("managed_instances")
 }

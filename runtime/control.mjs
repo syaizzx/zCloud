@@ -18,6 +18,7 @@ socket.once('end', () => {
     process.exitCode = 1;
     return;
   }
+  if (process.argv.includes('--json')) return console.log(JSON.stringify(result));
   const { qr, ...status } = result;
   if (qr) terminal.generate(qr, { small: true }, display => console.log(display));
   console.log(JSON.stringify(status, null, 2));

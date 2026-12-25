@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { CreditCard, LayoutDashboard, LogOut, Shield } from 'lucide-react';
+import { CreditCard, LayoutDashboard, LogOut, Server, Shield } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 interface AppShellProps {
@@ -14,6 +14,7 @@ interface AppShellProps {
 
 const navItems = [
   { href: '/dashboard', label: 'Ringkasan', icon: LayoutDashboard },
+  { href: '/instances', label: 'Instance Saya', icon: Server },
   { href: '/billing', label: 'Billing & Paket', icon: CreditCard },
 ];
 
@@ -41,7 +42,7 @@ export function AppShell({ userName, userEmail, operator, children }: AppShellPr
         <nav className="flex flex-row gap-1 md:flex-col" aria-label="Navigasi panel">
           {items.map(item => {
             const Icon = item.icon;
-            const active = pathname === item.href;
+            const active = pathname === item.href || pathname.startsWith(item.href + '/');
             return (
               <Link
                 key={item.href}

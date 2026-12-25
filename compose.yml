@@ -39,7 +39,10 @@ services:
       API_HOST: "0.0.0.0"
       NODE_ENV: "${NODE_ENV:-production}"
       ZCLOUD_AUTH_ORIGIN: "${ZCLOUD_AUTH_ORIGIN:-}"
+      ZCLOUD_AGENT_SOCKET: "/run/zcloud-agent/agent.sock"
       DATABASE_URL: "postgresql://${POSTGRES_USER:-zcloud}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-zcloud}?schema=public"
+    volumes:
+      - "${ZCLOUD_AGENT_DIR:-/var/lib/zcloud-agent}:/run/zcloud-agent:ro"
     networks:
       - default
       - internal
