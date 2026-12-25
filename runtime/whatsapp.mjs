@@ -1,6 +1,6 @@
 import { createServer } from 'node:net';
 import { rmSync } from 'node:fs';
-import { Browsers, DisconnectReason, makeWASocket } from '@whiskeysockets/baileys';
+import { Browsers, DisconnectReason, makeWASocket } from '@itsukichan/baileys';
 import { authSession, removeAuth } from './auth.mjs';
 
 const controlPath = '/tmp/zcloud-control.sock';
@@ -85,7 +85,7 @@ function failStorage() {
 function connect(auth, pending) {
   const socket = makeWASocket({
     auth: auth.state, logger, browser: Browsers.ubuntu('Chrome'),
-    syncFullHistory: false, markOnlineOnConnect: false, qrTimeout: qrTtl,
+    printQRInTerminal: false, syncFullHistory: false, markOnlineOnConnect: false, qrTimeout: qrTtl,
     connectTimeoutMs: 15_000, defaultQueryTimeoutMs: 15_000,
   });
   const current = { socket };
