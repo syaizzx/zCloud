@@ -85,49 +85,57 @@ docker info --format '{{.ServerVersion}}' >/dev/null || fail 'Docker Engine tida
 docker compose version >/dev/null || fail 'Docker Compose v2 tidak tersedia.'
 
 env_file="$install_dir/.env"
+site=:80
+bind=127.0.0.1
+current_port=3000
 if [[ -f "$env_file" ]]; then
   site=$(sed -n 's/^ZCLOUD_SITE=//p' "$env_file")
-  current_port=$(sed -n 's/^ZCLOUD_HTTP_PORT=//p' "$env_file")
   bind=$(sed -n 's/^ZCLOUD_BIND=//p' "$env_file")
-  if [[ -n "$domain" && "$domain" != "$site" ]] || [[ -n "$port" && "$port" != "$current_port" ]]; then
-    fail "Konfigurasi sudah tersimpan di $env_file. Pilih nilai yang sama untuk menjalankan ulang installer."
-  fi
-  if "$public_ip"; then
-    [[ "$site" == :80 ]] || fail '--public-ip hanya berlaku untuk instalasi HTTP.'
-    if [[ "$bind" != 0.0.0.0 ]]; then
-      bind=0.0.0.0
-      config=$(mktemp "$install_dir/.env.XXXXXX")
-      sed '/^ZCLOUD_BIND=/d' "$env_file" > "$config"
-      printf 'ZCLOUD_BIND=%s\n' "$bind" >> "$config"
-      mv -- "$config" "$env_file"
-    fi
-  fi
-else
-  site=:80
-  bind=127.0.0.1
-  current_port=${port:-3000}
-  if "$public_ip"; then bind=0.0.0.0; fi
-  if [[ -n "$domain" ]]; then
-    site=$domain
-    bind=0.0.0.0
-    current_port=80
-  fi
-  config=$(mktemp "$install_dir/.env.XXXXXX")
-  printf 'ZCLOUD_SITE=%s\nZCLOUD_BIND=%s\nZCLOUD_HTTP_PORT=%s\n' "$site" "$bind" "$current_port" > "$config"
-  touch "$install_dir/.zcloud-install"
-  mv -- "$config" "$env_file"
+  current_port=$(sed -n 's/^ZCLOUD_HTTP_PORT=//p' "$env_file")
 fi
 
+if [[ -n "$domain" ]]; then
+  site=$domain
+  bind=0.0.0.0
+  current_port=80
+elif "$public_ip" || [[ -n "$port" ]]; then
+  if [[ "$site" != :80 ]]; then
+    site=:80
+    bind=127.0.0.1
+    current_port=3000
+  fi
+  current_port=${port:-$current_port}
+  if "$public_ip"; then bind=0.0.0.0; fi
+fi
+
+auth_origin=''
+if [[ "$site" != :80 ]]; then
+  auth_origin="https://$site"
+elif [[ "$bind" == 127.0.0.1 ]]; then
+  auth_origin="http://127.0.0.1:$current_port"
+fi
+
+config=$(mktemp "$install_dir/.env.XXXXXX")
+if [[ -f "$env_file" ]]; then
+  sed '/^ZCLOUD_\(SITE\|BIND\|HTTP_PORT\|AUTH_ORIGIN\)=/d' "$env_file" > "$config"
+fi
+if ! grep -q '^POSTGRES_PASSWORD=.' "$config"; then
+  pg_password=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
+  printf 'POSTGRES_PASSWORD=%s\n' "$pg_password" >> "$config"
+fi
+printf 'ZCLOUD_SITE=%s\nZCLOUD_BIND=%s\nZCLOUD_HTTP_PORT=%s\nZCLOUD_AUTH_ORIGIN=%s\n'   "$site" "$bind" "$current_port" "$auth_origin" >> "$config"
+touch "$install_dir/.zcloud-install"
+mv -- "$config" "$env_file"
+
 if [[ "$source_dir" != "$install_dir" ]]; then
-  install -m 0644 "$source_dir"/{Dockerfile,.dockerignore,compose.yml,compose.https.yml,server.mjs} "$install_dir/"
-  install -d "$install_dir/web"
-  install -m 0644 "$source_dir"/web/{index.html,account.html,style.css,landing.js,account.js,plans.mjs} "$install_dir/web/"
+  install -m 0644 "$source_dir"/{.dockerignore,compose.yml,compose.https.yml,package.json,pnpm-lock.yaml,pnpm-workspace.yaml,tsconfig.base.json} "$install_dir/"
+  tar -C "$source_dir" --exclude=node_modules --exclude=.next --exclude=dist --exclude='.env*' -cf - apps packages |
+    tar -C "$install_dir" -xf -
   install -D -m 0644 "$source_dir/infra/Caddyfile" "$install_dir/infra/Caddyfile"
 fi
 
 cd -- "$install_dir"
-# Parameter deployment dibaca dari file yang dibuat installer.
-unset ZCLOUD_SITE ZCLOUD_BIND ZCLOUD_HTTP_PORT
+unset ZCLOUD_SITE ZCLOUD_BIND ZCLOUD_HTTP_PORT ZCLOUD_AUTH_ORIGIN POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD
 compose=(docker compose --env-file "$env_file" -f compose.yml)
 curl_args=()
 if [[ "$site" == :80 ]]; then
@@ -138,10 +146,13 @@ else
   curl_args+=(--resolve "$site:443:127.0.0.1")
 fi
 
-"${compose[@]}" up --build -d --wait --wait-timeout 60
+"${compose[@]}" build
+"${compose[@]}" up -d --wait --wait-timeout 90 postgres
+"${compose[@]}" run --rm --no-deps --entrypoint sh api -c 'pnpm db:migrate && pnpm db:seed'
+"${compose[@]}" up -d --wait --wait-timeout 90
 for ((attempt=1; attempt<=20; attempt++)); do
   if result=$(curl -fsS --noproxy '*' --connect-timeout 2 --max-time 3 "${curl_args[@]}" "$url/healthz" 2>/dev/null) &&
-      [[ "$result" == *'"service":"zcloud-web"'* ]]; then
+      [[ "$result" == *'"service":"zcloud-api"'* ]]; then
     printf '\nzCloud berjalan di %s\nFolder deployment: %s\n' "$url" "$install_dir"
     if [[ "$site" == :80 && "$bind" == 0.0.0.0 ]]; then
       printf 'Akses publik: gunakan alamat IPv4 publik VPS dengan port %s.\n' "$current_port"

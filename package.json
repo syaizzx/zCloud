@@ -1,0 +1,22 @@
+{
+  "name": "zcloud",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@11.25.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev:api": "pnpm --filter @zcloud/api dev",
+    "dev:web": "pnpm --filter @zcloud/web dev",
+    "build": "pnpm --filter @zcloud/database db:generate && pnpm --filter @zcloud/database build && pnpm --filter @zcloud/api build && pnpm --filter @zcloud/web build",
+    "typecheck": "pnpm --filter @zcloud/database typecheck && pnpm --filter @zcloud/api typecheck && pnpm --filter @zcloud/web typecheck",
+    "db:generate": "pnpm --filter @zcloud/database db:generate",
+    "db:push": "pnpm --filter @zcloud/database db:push",
+    "db:migrate": "pnpm --filter @zcloud/database db:migrate",
+    "db:seed": "pnpm --filter @zcloud/database db:seed"
+  },
+  "devDependencies": {
+    "typescript": "5.8.2"
+  }
+}
