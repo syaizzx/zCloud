@@ -2,9 +2,9 @@
 
 > All-in-One Managed WhatsApp Bot Hosting & Billing Platform
 
-**Status:** Fondasi web dan installer awal | **Target awal:** Ubuntu 24.04 LTS, satu VPS, Docker Compose
+**Status:** Fondasi web, installer awal, dan pilot engine node | **Target awal:** Ubuntu 24.04 LTS, satu VPS, Docker Compose
 
-Versi awal menjalankan landing page, reverse proxy Caddy, dan health endpoint. Dashboard, checkout, dan pairing pada landing page memakai simulasi browser. Fase di bawah mencakup pekerjaan platform berikutnya.
+Landing page, reverse proxy Caddy, dan health endpoint tersedia. Engine pilot memakai CLI operator dan SQLite untuk satu Docker Engine. CLI menyediakan alokasi CPU/RAM per paket, lifecycle container, dan runtime Baileys. Dashboard, checkout, dan pairing pada landing page memakai simulasi browser. Fase di bawah mencakup integrasi platform berikutnya.
 
 ## 1. Visi project
 
