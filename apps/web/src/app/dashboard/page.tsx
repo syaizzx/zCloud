@@ -93,10 +93,13 @@ export default function DashboardPage() {
         <div className="rounded-2xl border border-slate-200 bg-white p-4">
           <span className="text-xs text-slate-500">Status Trial Play</span>
           <strong className="mt-1.5 block text-2xl font-semibold">
-            {user?.trialClaim ? user.trialClaim.status : 'Belum diklaim'}
+            {user?.trialClaim
+              ? ({ PENDING: 'Menunggu persetujuan', APPROVED: 'Menyiapkan bot', REJECTED: 'Ditolak',
+                ACTIVE: 'Aktif', EXPIRED: 'Berakhir', CONVERTED: 'Dikonversi' } as Record<string, string>)[user.trialClaim.status] ?? user.trialClaim.status
+              : 'Belum diklaim'}
           </strong>
           <small className="text-xs text-slate-500">
-            {user?.trialClaim ? (user.trialClaim.expiresAt ? `Berakhir ${formatDate(user.trialClaim.expiresAt)}` : 'Menunggu penyediaan instance') : 'Gratis 3 hari (1× per akun)'}
+            {user?.trialClaim?.expiresAt ? `Berakhir ${formatDate(user.trialClaim.expiresAt)}` : 'Gratis 3 hari (1× per akun)'}
           </small>
         </div>
         <div className="rounded-2xl border border-slate-200 bg-white p-4">

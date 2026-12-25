@@ -5,6 +5,7 @@ import { prisma, Prisma } from '@zcloud/database';
 import { registerManagedInstances } from './lib/instances.js';
 import { checkoutEnabled, checkoutUrl, registerCheckout } from './lib/checkout.js';
 import { startProvisioning } from './lib/provisioning.js';
+import { registerOperatorReview } from './lib/operator-review.js';
 import {
   SESSION_COOKIE_NAME,
   SESSION_TTL_DAYS,
@@ -428,7 +429,9 @@ app.get('/api/operator/overview', async (request, reply) => {
 });
 
 registerManagedInstances(app, getSession);
-registerCheckout(app, startProvisioning(app));
+const wakeProvisioning = startProvisioning(app);
+registerCheckout(app, wakeProvisioning);
+registerOperatorReview(app, getSession, wakeProvisioning);
 
 app.listen({ port, host }).catch((err: unknown) => {
   app.log.error(err);
