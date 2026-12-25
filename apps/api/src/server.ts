@@ -3,6 +3,8 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
 import { prisma, Prisma } from '@zcloud/database';
 import { registerManagedInstances } from './lib/instances.js';
+import { checkoutEnabled, checkoutUrl, registerCheckout } from './lib/checkout.js';
+import { startProvisioning } from './lib/provisioning.js';
 import {
   SESSION_COOKIE_NAME,
   SESSION_TTL_DAYS,
@@ -290,7 +292,7 @@ app.get('/api/billing/overview', async (request, reply) => {
       where: { userId: session.user.id },
       orderBy: { createdAt: 'desc' },
       include: {
-        order: { select: { plan: { select: { slug: true, name: true, durationDays: true } } } },
+        order: { select: { status: true, plan: { select: { slug: true, name: true, durationDays: true } } } },
       },
     }),
   ]);
@@ -301,6 +303,7 @@ app.get('/api/billing/overview', async (request, reply) => {
   return reply.send({
     user: { ...session.user, trialClaim: trial ? { ...trial, status: statusAt(trial.status, trial.expiresAt) } : null },
     subscriptions: subscriptions.map(sub => ({ ...sub, status: statusAt(sub.status, sub.expiresAt) })),
+    checkoutEnabled,
     invoices: invoices.map(inv => ({ ...inv, status: inv.status === 'PENDING' && inv.dueAt <= now ? 'EXPIRED' : inv.status })),
   });
 });
@@ -349,7 +352,8 @@ app.post<{ Body: { plan?: string; idempotencyKey?: string } }>(
     });
     if (existingOrder) {
       if (existingOrder.planId !== plan.id) return reply.code(409).send({ error: 'Referensi pesanan sudah dipakai untuk paket lain.' });
-      return reply.send({ type: 'invoice', order: existingOrder, invoice: existingOrder.invoice });
+      const url = existingOrder.invoice ? await checkoutUrl(existingOrder.invoice).catch(() => null) : null;
+      return reply.send({ type: 'invoice', order: existingOrder, invoice: existingOrder.invoice, checkoutUrl: url });
     }
 
     const dueAt = new Date(Date.now() + 24 * 60 * 60_000);
@@ -361,6 +365,9 @@ app.post<{ Body: { plan?: string; idempotencyKey?: string } }>(
           type: 'NEW',
           status: 'PENDING',
           amountIDR: plan.priceIDR,
+          purchasedCpuMilli: plan.cpuMilli,
+          purchasedMemoryMiB: plan.memoryMiB,
+          purchasedDurationDays: plan.durationDays,
           idempotencyKey,
         },
       });
@@ -380,24 +387,48 @@ app.post<{ Body: { plan?: string; idempotencyKey?: string } }>(
       return { order, invoice };
     });
 
-    return reply.code(201).send({ type: 'invoice', ...created });
+    const url = await checkoutUrl(created.invoice).catch(() => null);
+    return reply.code(201).send({ type: 'invoice', ...created, checkoutUrl: url });
   },
 );
+
+app.post<{ Params: { id: string } }>('/api/billing/invoices/:id/checkout', async (request, reply) => {
+  if (!isSameOrigin(request)) return reply.code(403).send({ error: 'Permintaan lintas origin ditolak.' });
+  const session = await getSession(request);
+  if (!session) return reply.code(401).send({ error: 'Belum masuk.' });
+  if (!checkoutEnabled) return reply.code(503).send({ error: 'Pembayaran belum tersedia.' });
+  if (!checkRateLimit(`checkout:${session.user.id}`, 12, 60_000)) {
+    return reply.code(429).send({ error: 'Coba lagi dalam satu menit.' });
+  }
+  const invoice = await prisma.invoice.findFirst({ where: { id: request.params.id, userId: session.user.id } });
+  if (!invoice) return reply.code(404).send({ error: 'Invoice tidak ditemukan.' });
+  if (invoice.status !== 'PENDING' || invoice.dueAt <= new Date()) {
+    return reply.code(409).send({ error: 'Invoice ini sudah tidak dapat dibayar.' });
+  }
+  const url = await checkoutUrl(invoice).catch(() => null);
+  if (!url) return reply.code(503).send({ error: 'Checkout sementara tidak tersedia. Coba lagi dari riwayat invoice.' });
+  return { checkoutUrl: url };
+});
 
 app.get('/api/operator/overview', async (request, reply) => {
   const session = await getSession(request);
   if (!session) return reply.code(401).send({ error: 'Belum masuk.' });
   if (session.user.role !== 'ADMIN') return reply.code(403).send({ error: 'Akses operator diperlukan.' });
-  const [customers, activePlans, pendingTrials, pendingInvoices] = await Promise.all([
+  const [customers, activePlans, pendingTrials, pendingInvoices, refunds] = await Promise.all([
     prisma.user.count({ where: { role: 'CUSTOMER' } }),
     prisma.plan.count({ where: { isActive: true } }),
     prisma.trialClaim.count({ where: { status: 'PENDING' } }),
     prisma.invoice.count({ where: { status: 'PENDING', dueAt: { gt: new Date() } } }),
+    prisma.refund.findMany({
+      where: { status: 'PENDING' }, orderBy: { createdAt: 'asc' }, take: 20,
+      select: { id: true, amountIDR: true, payment: { select: { invoice: { select: { number: true } } } } },
+    }),
   ]);
-  return { user: session.user, customers, activePlans, pendingTrials, pendingInvoices };
+  return { user: session.user, customers, activePlans, pendingTrials, pendingInvoices, refunds };
 });
 
 registerManagedInstances(app, getSession);
+registerCheckout(app, startProvisioning(app));
 
 app.listen({ port, host }).catch((err: unknown) => {
   app.log.error(err);

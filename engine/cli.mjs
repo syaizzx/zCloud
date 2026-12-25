@@ -142,6 +142,11 @@ function main(argv) {
     }
     if (group === 'instance' && action === 'create') {
       const options = args(raw, { plan: { type: 'string' }, runtime: { type: 'string' } });
+      const identity = process.env.ZCLOUD_INSTANCE_IDENTITY;
+      const expected = identity ? { identity,
+        cpu: amount(process.env.ZCLOUD_ORDER_CPU, 'CPU millicore', 1),
+        memory: amount(process.env.ZCLOUD_ORDER_MEMORY, 'RAM MiB', 16),
+      } : undefined;
       const runtime = runtimeName(options.runtime);
       const node = getNode(db);
       const physical = requireNodeEngine(node);
@@ -149,8 +154,8 @@ function main(argv) {
         throw new Error('Kapasitas fisik berubah. Sesuaikan anggaran dengan node set.');
       }
       docker(['image', 'inspect', runtimeImage(runtime), '--format', '{{.Id}}']);
-      reserve(db, options.identifier, id(options.plan, 'Paket'), runtime);
-      return show(reconcile(db, options.identifier));
+      reserve(db, options.identifier, id(options.plan, 'Paket'), runtime, expected);
+      return show(reconcile(db, options.identifier, identity));
     }
     if (group === 'instance' && action === 'list' && !raw.length) {
       return show(db.prepare('SELECT * FROM instances ORDER BY id').all());

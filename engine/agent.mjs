@@ -12,7 +12,18 @@ const identityPattern = /^[a-f0-9]{32}$/;
 const actions = new Set(['status', 'stats', 'logs', 'start', 'stop', 'restart', 'pair', 'pairing', 'cancel-pairing', 'whatsapp-status']);
 
 function requestArgs(input) {
+  if (input.action === 'capacity') return ['node', 'status'];
   if (input.action === 'list') return ['instance', 'list'];
+  if (input.action === 'provision') {
+    if (typeof input.engineId !== 'string' || !/^order-[a-f0-9]{26}$/.test(input.engineId) ||
+        typeof input.identity !== 'string' || !identityPattern.test(input.identity) ||
+        typeof input.plan !== 'string' || !idPattern.test(input.plan) ||
+        !Number.isSafeInteger(input.cpu) || input.cpu < 1 || input.cpu > 99_999_999 ||
+        !Number.isSafeInteger(input.memory) || input.memory < 16 || input.memory > 99_999_999) {
+      throw new Error('invalid_request');
+    }
+    return ['instance', 'create', input.engineId, '--plan', input.plan, '--runtime', 'whatsapp'];
+  }
   if (!actions.has(input.action) || !idPattern.test(input.engineId ?? '') || !identityPattern.test(input.identity ?? '')) {
     throw new Error('invalid_request');
   }
@@ -51,12 +62,16 @@ const server = createServer(async (request, response) => {
   try {
     const { stdout } = await run(process.execPath, ['--disable-warning=ExperimentalWarning', cli, ...args], {
       timeout: 28_000, maxBuffer: 256 * 1024,
-      env: { ...process.env, ZCLOUD_INSTANCE_IDENTITY: input.identity ?? '', ZCLOUD_RAW_PAIRING: '1' },
+      env: { ...process.env, ZCLOUD_INSTANCE_IDENTITY: input.identity ?? '', ZCLOUD_RAW_PAIRING: '1',
+        ZCLOUD_ORDER_CPU: String(input.cpu ?? ''), ZCLOUD_ORDER_MEMORY: String(input.memory ?? '') },
     });
     if (input.action === 'logs') return send(200, { logs: stdout.trim() });
     send(200, JSON.parse(stdout));
   } catch (error) {
     const code = error?.stderr?.includes('tidak ditemukan') ? 'missing_instance' : 'engine_unavailable';
+    if (input.action === 'provision' && error?.stderr?.includes('Kapasitas CPU/RAM node tidak cukup')) {
+      return send(409, { error: 'capacity' });
+    }
     send(code === 'missing_instance' ? 404 : 503, { error: code });
   }
 });
