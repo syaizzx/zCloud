@@ -29,13 +29,20 @@ export function openStore(directory) {
       cpu_milli INTEGER NOT NULL,
       memory_mib INTEGER NOT NULL,
       runtime TEXT NOT NULL CHECK (runtime IN ('whatsapp', 'smoke')),
-      desired TEXT NOT NULL CHECK (desired IN ('running', 'stopped', 'deleting'))
+      desired TEXT NOT NULL CHECK (desired IN ('running', 'stopped', 'deleting')),
+      identity TEXT
     ) STRICT;
     CREATE TABLE IF NOT EXISTS session_keys (
       instance_id TEXT PRIMARY KEY REFERENCES instances(id) ON DELETE CASCADE,
       secret TEXT NOT NULL
     ) STRICT;
   `);
+  atomic(db, () => {
+    if (!db.prepare('PRAGMA table_info(instances)').all().some(column => column.name === 'identity')) {
+      db.exec('ALTER TABLE instances ADD COLUMN identity TEXT');
+    }
+    db.exec("UPDATE instances SET identity = lower(hex(randomblob(16))) WHERE identity IS NULL");
+  });
   return db;
 }
 
@@ -92,9 +99,9 @@ export function savePlan(db, id, cpu, memory) {
   return db.prepare('SELECT * FROM plans WHERE id = ?').get(id);
 }
 
-export function getInstance(db, id) {
+export function getInstance(db, id, expectedIdentity) {
   const row = db.prepare('SELECT * FROM instances WHERE id = ?').get(id);
-  if (!row) throw new Error(`Instance ${id} tidak ditemukan.`);
+  if (!row || (expectedIdentity && row.identity !== expectedIdentity)) throw new Error(`Instance ${id} tidak ditemukan.`);
   return row;
 }
 
@@ -114,8 +121,8 @@ export function reserve(db, id, planId, runtime) {
     if (used.cpu_milli + plan.cpu_milli > node.cpu_milli || used.memory_mib + plan.memory_mib > node.memory_mib) {
       throw new Error('Kapasitas CPU/RAM node tidak cukup untuk paket ini.');
     }
-    db.prepare("INSERT INTO instances VALUES (?, ?, ?, ?, ?, 'running')")
-      .run(id, planId, plan.cpu_milli, plan.memory_mib, runtime);
+    db.prepare("INSERT INTO instances (id, plan_id, cpu_milli, memory_mib, runtime, desired, identity) VALUES (?, ?, ?, ?, ?, 'running', ?)")
+      .run(id, planId, plan.cpu_milli, plan.memory_mib, runtime, randomUUID().replaceAll('-', ''));
     if (runtime === 'whatsapp') {
       db.prepare('INSERT INTO session_keys VALUES (?, ?)').run(id, randomBytes(32).toString('base64'));
     }
@@ -123,9 +130,9 @@ export function reserve(db, id, planId, runtime) {
   });
 }
 
-export function setDesired(db, id, desired) {
+export function setDesired(db, id, desired, expectedIdentity) {
   return atomic(db, () => {
-    const row = getInstance(db, id);
+    const row = getInstance(db, id, expectedIdentity);
     if (row.desired === 'deleting' && desired !== 'deleting') {
       throw new Error('Instance sedang dihapus.');
     }

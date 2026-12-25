@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
 import { prisma, Prisma } from '@zcloud/database';
+import { registerManagedInstances } from './lib/instances.js';
 import {
   SESSION_COOKIE_NAME,
   SESSION_TTL_DAYS,
@@ -395,6 +396,8 @@ app.get('/api/operator/overview', async (request, reply) => {
   ]);
   return { user: session.user, customers, activePlans, pendingTrials, pendingInvoices };
 });
+
+registerManagedInstances(app, getSession);
 
 app.listen({ port, host }).catch((err: unknown) => {
   app.log.error(err);

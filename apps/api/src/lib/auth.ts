@@ -50,7 +50,7 @@ export function isSameOrigin(request: FastifyRequest): boolean {
 }
 
 export function sanitizeNextPath(raw: unknown): string {
-  return raw === '/billing' || raw === '/panel' ? raw : '/dashboard';
+  return raw === '/billing' || raw === '/panel' || raw === '/instances' ? raw : '/dashboard';
 }
 
 export function getClientIp(request: FastifyRequest): string {

@@ -49,11 +49,11 @@ const resourceOptions = {
 };
 const show = value => console.log(JSON.stringify(value, null, 2));
 
-function reconcile(db, identifier) {
+function reconcile(db, identifier, identity) {
   return atomic(db, () => {
     const node = getNode(db);
     requireNodeEngine(node);
-    const row = getInstance(db, identifier);
+    const row = getInstance(db, identifier, identity);
     const sessionKey = db.prepare('SELECT secret FROM session_keys WHERE instance_id = ?').get(identifier)?.secret;
     const observed = applyDesired(node, row, sessionKey);
     if (observed.status === 'deleted') {
@@ -64,16 +64,17 @@ function reconcile(db, identifier) {
 }
 
 function operate(db, action, identifier, options) {
+  const identity = process.env.ZCLOUD_INSTANCE_IDENTITY;
   if (['start', 'stop', 'delete'].includes(action)) {
     if (action === 'delete' && !options.yes) throw new Error('Penghapusan sesi memerlukan --yes.');
     requireNodeEngine(getNode(db));
-    setDesired(db, identifier, { start: 'running', stop: 'stopped', delete: 'deleting' }[action]);
-    return show(reconcile(db, identifier));
+    setDesired(db, identifier, { start: 'running', stop: 'stopped', delete: 'deleting' }[action], identity);
+    return show(reconcile(db, identifier, identity));
   }
   return atomic(db, () => {
     const node = getNode(db);
     requireNodeEngine(node);
-    const row = getInstance(db, identifier);
+    const row = getInstance(db, identifier, identity);
     const container = containerId(resources(node, row));
     if (action === 'status') return show({ ...row, observed: inspectContainer(container) });
     if (!container || row.desired === 'deleting') throw new Error('Container instance tidak tersedia.');
@@ -98,7 +99,8 @@ function operate(db, action, identifier, options) {
           if (options.method === 'qr' && options.phone) throw new Error('Nomor hanya dipakai untuk kode pairing.');
         }
         const request = { action, method: options.method, phone: options.phone?.replace(/^\+/, '') };
-        return console.log(docker(['container', 'exec', '-i', container, 'node', 'control.mjs'], JSON.stringify(request)));
+        const format = action === 'pairing' && process.env.ZCLOUD_RAW_PAIRING === '1' ? ['--json'] : [];
+        return console.log(docker(['container', 'exec', '-i', container, 'node', 'control.mjs', ...format], JSON.stringify(request)));
       }
     }
   });
