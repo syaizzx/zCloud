@@ -1,0 +1,4 @@
+FROM node:24.13.0-alpine
+RUN mkdir /state && touch /state/.keep && chown -R node:node /state && chmod 0700 /state
+USER node
+CMD ["node", "-e", "const fs=require('node:fs'); fs.appendFileSync('/state/boots','boot\\n',{mode:0o600}); console.log('Runtime smoke aktif'); setInterval(()=>{},60000);"]

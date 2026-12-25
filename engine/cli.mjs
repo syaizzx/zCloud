@@ -1,0 +1,180 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { allocation, atomic, getInstance, getNode, openStore, reserve, saveNode, savePlan, setDesired } from './store.mjs';
+import { applyDesired, containerId, docker, inspectContainer, physicalCapacity, requireNodeEngine, resources, runtimeImage } from './docker.mjs';
+
+const help = `zCloud node engine (akses operator Docker)
+  node set ID --cpu-milli NUM --memory-mib NUM
+  node status
+  plan set ID --cpu-milli NUM --memory-mib NUM
+  plan list
+  runtime build [whatsapp|smoke]
+  instance create ID --plan ID [--runtime whatsapp|smoke]
+  instance list
+  instance status|stats|logs|start|stop|restart ID
+  instance delete ID --yes
+  instance pair ID --method qr|code [--phone NUM]
+  instance pairing|cancel-pairing|whatsapp-status ID
+  reconcile
+
+ZCLOUD_STATE_DIR menentukan lokasi database node.`;
+
+function id(value, label = 'ID') {
+  if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(value ?? '')) throw new Error(`${label} tidak valid.`);
+  return value;
+}
+
+function amount(value, label, minimum) {
+  if (!/^[1-9][0-9]{0,7}$/.test(value ?? '') || Number(value) < minimum) {
+    throw new Error(`${label} minimal ${minimum}.`);
+  }
+  return Number(value);
+}
+
+function runtimeName(value = 'whatsapp') {
+  if (!['whatsapp', 'smoke'].includes(value)) throw new Error('Runtime harus whatsapp atau smoke.');
+  return value;
+}
+
+function args(raw, options = {}) {
+  const parsed = parseArgs({ args: raw, options, allowPositionals: true });
+  if (parsed.positionals.length !== 1) throw new Error('Masukkan satu ID.');
+  return { identifier: id(parsed.positionals[0]), ...parsed.values };
+}
+
+const resourceOptions = {
+  'cpu-milli': { type: 'string' }, 'memory-mib': { type: 'string' },
+};
+const show = value => console.log(JSON.stringify(value, null, 2));
+
+function reconcile(db, identifier) {
+  return atomic(db, () => {
+    const node = getNode(db);
+    requireNodeEngine(node);
+    const row = getInstance(db, identifier);
+    const sessionKey = db.prepare('SELECT secret FROM session_keys WHERE instance_id = ?').get(identifier)?.secret;
+    const observed = applyDesired(node, row, sessionKey);
+    if (observed.status === 'deleted') {
+      db.prepare('DELETE FROM instances WHERE id = ?').run(identifier);
+    }
+    return { ...row, observed };
+  });
+}
+
+function operate(db, action, identifier, options) {
+  if (['start', 'stop', 'delete'].includes(action)) {
+    if (action === 'delete' && !options.yes) throw new Error('Penghapusan sesi memerlukan --yes.');
+    requireNodeEngine(getNode(db));
+    setDesired(db, identifier, { start: 'running', stop: 'stopped', delete: 'deleting' }[action]);
+    return show(reconcile(db, identifier));
+  }
+  return atomic(db, () => {
+    const node = getNode(db);
+    requireNodeEngine(node);
+    const row = getInstance(db, identifier);
+    const container = containerId(resources(node, row));
+    if (action === 'status') return show({ ...row, observed: inspectContainer(container) });
+    if (!container || row.desired === 'deleting') throw new Error('Container instance tidak tersedia.');
+    switch (action) {
+      case 'restart':
+        if (row.desired !== 'running') throw new Error('Jalankan instance dengan start terlebih dahulu.');
+        docker(['container', 'restart', '--timeout', '8', container]);
+        return show(inspectContainer(container));
+      case 'logs':
+        return console.log(docker(['container', 'logs', '--tail', '100', container]));
+      case 'stats': {
+        const stats = docker(['container', 'stats', '--no-stream', '--format', '{{json .}}', container]);
+        return show({ ...row, observed: inspectContainer(container), usage: stats ? JSON.parse(stats) : null });
+      }
+      default: {
+        if (row.runtime !== 'whatsapp' || row.desired !== 'running') throw new Error('Runtime WhatsApp harus berjalan.');
+        if (action === 'pair') {
+          if (!['qr', 'code'].includes(options.method)) throw new Error('Metode pairing harus qr atau code.');
+          if (options.method === 'code' && !/^\+?[1-9][0-9]{6,14}$/.test(options.phone ?? '')) {
+            throw new Error('Masukkan nomor internasional, misalnya +628123456789.');
+          }
+          if (options.method === 'qr' && options.phone) throw new Error('Nomor hanya dipakai untuk kode pairing.');
+        }
+        const request = { action, method: options.method, phone: options.phone?.replace(/^\+/, '') };
+        return console.log(docker(['container', 'exec', '-i', container, 'node', 'control.mjs'], JSON.stringify(request)));
+      }
+    }
+  });
+}
+
+function main(argv) {
+  const [group, action, ...raw] = argv;
+  if (!group || group === '--help') return console.log(help);
+  if (group === 'runtime' && action === 'build' && raw.length <= 1) {
+    const runtime = runtimeName(raw[0]);
+    const directory = fileURLToPath(new URL('../runtime/', import.meta.url));
+    return docker(['build', '--file', join(directory, `Dockerfile.${runtime}`), '--tag', runtimeImage(runtime), directory], undefined, true);
+  }
+  const path = process.env.ZCLOUD_STATE_DIR ?? join(process.env.XDG_STATE_HOME ?? join(homedir(), '.local', 'state'), 'zcloud');
+  process.umask(0o077);
+  const db = openStore(path);
+  try {
+    if (group === 'node' && action === 'set') {
+      const options = args(raw, resourceOptions);
+      return show(saveNode(db, options.identifier, amount(options['cpu-milli'], 'CPU millicore', 1),
+        amount(options['memory-mib'], 'RAM MiB', 16), physicalCapacity()));
+    }
+    if (group === 'node' && action === 'status' && !raw.length) {
+      const node = getNode(db);
+      const physical = requireNodeEngine(node);
+      const allocated = allocation(db);
+      return show({ node, physical, allocated, available: {
+        cpu_milli: node.cpu_milli - allocated.cpu_milli,
+        memory_mib: node.memory_mib - allocated.memory_mib,
+      } });
+    }
+    if (group === 'plan' && action === 'set') {
+      const options = args(raw, resourceOptions);
+      return show(savePlan(db, options.identifier, amount(options['cpu-milli'], 'CPU millicore', 1),
+        amount(options['memory-mib'], 'RAM MiB', 16)));
+    }
+    if (group === 'plan' && action === 'list' && !raw.length) {
+      return show(db.prepare('SELECT * FROM plans ORDER BY id').all());
+    }
+    if (group === 'instance' && action === 'create') {
+      const options = args(raw, { plan: { type: 'string' }, runtime: { type: 'string' } });
+      const runtime = runtimeName(options.runtime);
+      const node = getNode(db);
+      const physical = requireNodeEngine(node);
+      if (node.cpu_milli > physical.cpu_milli || node.memory_mib > physical.memory_mib) {
+        throw new Error('Kapasitas fisik berubah. Sesuaikan anggaran dengan node set.');
+      }
+      docker(['image', 'inspect', runtimeImage(runtime), '--format', '{{.Id}}']);
+      reserve(db, options.identifier, id(options.plan, 'Paket'), runtime);
+      return show(reconcile(db, options.identifier));
+    }
+    if (group === 'instance' && action === 'list' && !raw.length) {
+      return show(db.prepare('SELECT * FROM instances ORDER BY id').all());
+    }
+    if (group === 'instance' && ['status', 'stats', 'logs', 'start', 'stop', 'restart', 'delete',
+      'pair', 'pairing', 'cancel-pairing', 'whatsapp-status'].includes(action)) {
+      const flags = action === 'delete' ? { yes: { type: 'boolean' } } : action === 'pair'
+        ? { method: { type: 'string' }, phone: { type: 'string' } } : {};
+      const options = args(raw, flags);
+      return operate(db, action, options.identifier, options);
+    }
+    if (group === 'reconcile' && !action) {
+      const rows = db.prepare('SELECT id FROM instances ORDER BY id').all();
+      let failed = false;
+      for (const { id: identifier } of rows) {
+        try { show(reconcile(db, identifier)); }
+        catch (error) { failed = true; console.error(`${identifier}: ${error.message}`); }
+      }
+      if (failed) process.exitCode = 1;
+      return;
+    }
+    throw new Error('Perintah tidak dikenal. Gunakan --help.');
+  } finally {
+    db.close();
+  }
+}
+
+try { main(process.argv.slice(2)); }
+catch (error) { console.error(`zCloud: ${error.message}`); process.exitCode = 1; }

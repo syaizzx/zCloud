@@ -1,0 +1,134 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+export function openStore(directory) {
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(join(directory, 'node.sqlite'));
+  db.exec(`
+    PRAGMA foreign_keys = ON;
+    PRAGMA busy_timeout = 75000;
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE IF NOT EXISTS node (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      scope TEXT NOT NULL,
+      engine_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      cpu_milli INTEGER NOT NULL,
+      memory_mib INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS plans (
+      id TEXT PRIMARY KEY,
+      cpu_milli INTEGER NOT NULL,
+      memory_mib INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS instances (
+      id TEXT PRIMARY KEY,
+      plan_id TEXT NOT NULL REFERENCES plans (id),
+      cpu_milli INTEGER NOT NULL,
+      memory_mib INTEGER NOT NULL,
+      runtime TEXT NOT NULL CHECK (runtime IN ('whatsapp', 'smoke')),
+      desired TEXT NOT NULL CHECK (desired IN ('running', 'stopped', 'deleting'))
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS session_keys (
+      instance_id TEXT PRIMARY KEY REFERENCES instances(id) ON DELETE CASCADE,
+      secret TEXT NOT NULL
+    ) STRICT;
+  `);
+  return db;
+}
+
+export function atomic(db, operation) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = operation();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+export function getNode(db) {
+  const node = db.prepare('SELECT * FROM node WHERE id = 1').get();
+  if (!node) throw new Error('Daftarkan node lokal terlebih dahulu dengan node set.');
+  return node;
+}
+
+export const allocation = db => db.prepare(`
+  SELECT coalesce(sum(cpu_milli), 0) AS cpu_milli,
+         coalesce(sum(memory_mib), 0) AS memory_mib,
+         count(*) AS instances
+  FROM instances
+`).get();
+
+export function saveNode(db, name, cpu, memory, physical) {
+  if (cpu > physical.cpu_milli || memory > physical.memory_mib) {
+    throw new Error('Kapasitas node melebihi kapasitas yang dilaporkan Docker.');
+  }
+  return atomic(db, () => {
+    const current = db.prepare('SELECT engine_id FROM node WHERE id = 1').get();
+    if (current && current.engine_id !== physical.engine_id) throw new Error('Database node ini terdaftar pada Docker Engine lain.');
+    const used = allocation(db);
+    if (cpu < used.cpu_milli || memory < used.memory_mib) {
+      throw new Error('Kapasitas baru lebih kecil dari alokasi instance aktif.');
+    }
+    db.prepare(`
+      INSERT INTO node VALUES (1, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET name = excluded.name,
+        cpu_milli = excluded.cpu_milli, memory_mib = excluded.memory_mib
+    `).run(randomUUID().replaceAll('-', ''), physical.engine_id, name, cpu, memory);
+    return getNode(db);
+  });
+}
+
+export function savePlan(db, id, cpu, memory) {
+  db.prepare(`
+    INSERT INTO plans VALUES (?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET cpu_milli = excluded.cpu_milli, memory_mib = excluded.memory_mib
+  `).run(id, cpu, memory);
+  return db.prepare('SELECT * FROM plans WHERE id = ?').get(id);
+}
+
+export function getInstance(db, id) {
+  const row = db.prepare('SELECT * FROM instances WHERE id = ?').get(id);
+  if (!row) throw new Error(`Instance ${id} tidak ditemukan.`);
+  return row;
+}
+
+export function reserve(db, id, planId, runtime) {
+  return atomic(db, () => {
+    const node = getNode(db);
+    const existing = db.prepare('SELECT * FROM instances WHERE id = ?').get(id);
+    if (existing) {
+      if (existing.plan_id !== planId || existing.runtime !== runtime || existing.desired === 'deleting') {
+        throw new Error('ID instance sudah dipakai oleh konfigurasi lain atau sedang dihapus.');
+      }
+      return existing;
+    }
+    const plan = db.prepare('SELECT * FROM plans WHERE id = ?').get(planId);
+    if (!plan) throw new Error(`Paket ${planId} tidak ditemukan.`);
+    const used = allocation(db);
+    if (used.cpu_milli + plan.cpu_milli > node.cpu_milli || used.memory_mib + plan.memory_mib > node.memory_mib) {
+      throw new Error('Kapasitas CPU/RAM node tidak cukup untuk paket ini.');
+    }
+    db.prepare("INSERT INTO instances VALUES (?, ?, ?, ?, ?, 'running')")
+      .run(id, planId, plan.cpu_milli, plan.memory_mib, runtime);
+    if (runtime === 'whatsapp') {
+      db.prepare('INSERT INTO session_keys VALUES (?, ?)').run(id, randomBytes(32).toString('base64'));
+    }
+    return getInstance(db, id);
+  });
+}
+
+export function setDesired(db, id, desired) {
+  return atomic(db, () => {
+    const row = getInstance(db, id);
+    if (row.desired === 'deleting' && desired !== 'deleting') {
+      throw new Error('Instance sedang dihapus.');
+    }
+    db.prepare('UPDATE instances SET desired = ? WHERE id = ?').run(desired, id);
+  });
+}
