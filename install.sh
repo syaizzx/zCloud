@@ -165,10 +165,13 @@ mv -- "$config" "$env_file"
 
 if [[ "$source_dir" != "$install_dir" ]]; then
   install -m 0644 "$source_dir"/{.dockerignore,compose.yml,compose.https.yml,package.json,pnpm-lock.yaml,pnpm-workspace.yaml,tsconfig.base.json} "$install_dir/"
-  tar -C "$source_dir" --exclude=node_modules --exclude=.next --exclude=dist --exclude='.env*' -cf - apps packages engine runtime |
+  tar -C "$source_dir" --exclude=node_modules --exclude=.next --exclude=dist --exclude='.env*' -cf - apps packages engine |
     tar -C "$install_dir" -xf -
   install -D -m 0644 "$source_dir/infra/Caddyfile" "$install_dir/infra/Caddyfile"
 fi
+
+cd -- "$source_dir"
+docker build --file runtime/Dockerfile.whatsapp --tag zcloud-whatsapp:local runtime
 
 cd -- "$install_dir"
 unset ZCLOUD_SITE ZCLOUD_BIND ZCLOUD_HTTP_PORT ZCLOUD_AUTH_ORIGIN POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD
@@ -183,7 +186,6 @@ else
   curl_args+=(--resolve "$site:443:127.0.0.1")
 fi
 
-docker build --file runtime/Dockerfile.whatsapp --tag zcloud-whatsapp:local runtime
 "${compose[@]}" build
 "${compose[@]}" run --rm --no-deps --entrypoint node agent engine/cli.mjs node bootstrap
 "${compose[@]}" up -d --wait --wait-timeout 90 postgres

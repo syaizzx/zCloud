@@ -1,9 +1,11 @@
 import { createServer } from 'node:net';
-import { rmSync } from 'node:fs';
+import { mkdirSync, rmSync } from 'node:fs';
 import { Browsers, DisconnectReason, makeWASocket } from '@itsukichan/baileys';
 import { authSession, removeAuth } from './auth.mjs';
+import { onMessage } from './bot/index.mjs';
 
 const controlPath = '/tmp/zcloud-control.sock';
+const dataDir = '/state/bot';
 const logger = { level: 'silent', child: () => logger };
 for (const method of ['trace', 'debug', 'info', 'warn', 'error', 'fatal']) logger[method] = () => {};
 const qrTtl = 30_000;
@@ -158,12 +160,13 @@ function connect(auth, pending) {
   socket.ev.on('messages.upsert', async ({ type, messages }) => {
     if (type !== 'notify' || connection !== current || state !== 'connected') return;
     for (const message of messages) {
+      if (connection !== current || state !== 'connected') break;
       const jid = message.key.remoteJid;
+      if (message.key.fromMe || !/@(s\.whatsapp\.net|lid|g\.us)$/.test(jid ?? '')) continue;
       const text = message.message?.conversation ?? message.message?.extendedTextMessage?.text;
-      if (message.key.fromMe || !/@(s\.whatsapp\.net|lid)$/.test(jid ?? '') ||
-          !['faq', '/faq'].includes(text?.trim().toLowerCase())) continue;
-      try { await socket.sendMessage(jid, { text: 'Halo! Ini bot FAQ uji zCloud.' }); }
-      catch { console.error('WhatsApp: gagal membalas FAQ.'); }
+      const reply = content => socket.sendMessage(jid, typeof content === 'string' ? { text: content } : content);
+      try { await onMessage({ message, jid, text, reply, socket, dataDir }); }
+      catch { console.error('Bot: gagal memproses pesan.'); }
     }
   });
 }
@@ -199,6 +202,7 @@ function control(request) {
 }
 
 process.umask(0o077);
+mkdirSync(dataDir, { recursive: true, mode: 0o700 });
 rmSync(controlPath, { force: true });
 const server = createServer(client => {
   client.setEncoding('utf8');

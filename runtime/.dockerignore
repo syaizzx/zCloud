@@ -1,2 +1,10 @@
-node_modules
-npm-debug.log
+**/node_modules
+**/.git
+**/.env*
+**/.npmrc
+**/*.log
+**/creds.json
+**/auth_info_baileys
+**/sessions
+**/session
+bot/data

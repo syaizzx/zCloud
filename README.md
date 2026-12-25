@@ -65,6 +65,10 @@ Atur Payment Notification URL di Midtrans ke `https://zcloud.example.com/api/bil
 
 Checkout memeriksa kapasitas saat tautan dibuat. Setelah webhook diverifikasi ke Midtrans, pesanan dibayar masuk antrean provisioning. Instance muncul di **Instance Saya** setelah runtime sehat, dan masa aktif dimulai saat itu. Pelanggan kemudian melakukan pairing WhatsApp. Instance otomatis dihentikan setelah masa aktif berakhir. Jika kapasitas habis setelah pelanggan membayar, permintaan refund muncul di panel operator untuk diproses di Midtrans.
 
+## Masukkan proyek bot
+
+Simpan kode fitur dan aset bot di [`runtime/bot/`](runtime/bot/). Entry point [`index.mjs`](runtime/bot/index.mjs) dipanggil oleh koneksi WhatsApp zCloud. Installer memasukkan folder ini ke image WhatsApp untuk instance baru. Lihat [cara menyambungkan proyek bot](runtime/bot/README.md) untuk format handler dan dependensi.
+
 ## Paket awal
 
 | Paket | Harga | CPU | RAM |
