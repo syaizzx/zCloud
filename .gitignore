@@ -12,9 +12,9 @@ dist/
 next-env.d.ts
 
 # File lokal proyek bot dan sesi WhatsApp
-runtime/bot/**/.npmrc
-runtime/bot/**/creds.json
-runtime/bot/**/auth_info_baileys/
-runtime/bot/**/session/
-runtime/bot/**/sessions/
-runtime/bot/data/
+/bot/**/.npmrc
+/bot/**/creds.json
+/bot/**/auth_info_baileys/
+/bot/**/session/
+/bot/**/sessions/
+/bot/data/

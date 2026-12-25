@@ -113,7 +113,8 @@ function main(argv) {
   if (group === 'runtime' && action === 'build' && raw.length <= 1) {
     const runtime = runtimeName(raw[0]);
     const directory = fileURLToPath(new URL('../runtime/', import.meta.url));
-    return docker(['build', '--file', join(directory, `Dockerfile.${runtime}`), '--tag', runtimeImage(runtime), directory], undefined, true);
+    const context = runtime === 'whatsapp' ? fileURLToPath(new URL('../', import.meta.url)) : directory;
+    return docker(['build', '--file', join(directory, `Dockerfile.${runtime}`), '--tag', runtimeImage(runtime), context], undefined, true);
   }
   const path = process.env.ZCLOUD_STATE_DIR ?? join(process.env.XDG_STATE_HOME ?? join(homedir(), '.local', 'state'), 'zcloud');
   process.umask(0o077);
