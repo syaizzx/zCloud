@@ -7,10 +7,15 @@ const controlPath = '/tmp/zcloud-control.sock';
 const logger = { level: 'silent', child: () => logger };
 for (const method of ['trace', 'debug', 'info', 'warn', 'error', 'fatal']) logger[method] = () => {};
 const qrTtl = 30_000;
+const qrAttemptTtl = 120_000;
+const codeRequestTtl = 45_000;
+const codeDisplayTtl = 60_000;
+const linkCompletionTtl = 30_000;
 const startup = authSession(true);
 let state = startup ? 'disconnected' : 'unpaired';
 let connection, attempt, reconnectTimer, attemptTimer, lastDisconnectCode;
 let retries = 0;
+let pairingFailure;
 
 function transition(next) {
   if (next !== state) console.log(`WhatsApp: ${next}`);
@@ -38,12 +43,38 @@ function clearAttempt(cancelConnection = true) {
 }
 
 function status(includeCredential = false) {
-  if (!attempt) return { state, ...(lastDisconnectCode ? { lastDisconnectCode } : {}) };
-  const valid = attempt.credential && Date.now() < attempt.credential.expiresAt;
+  if (!attempt) return {
+    state,
+    ...(lastDisconnectCode ? { lastDisconnectCode } : {}),
+    ...(pairingFailure ? { pairingFailure } : {}),
+  };
+  const now = Date.now();
+  const valid = attempt.credential && now < attempt.credential.expiresAt;
+  const expiresAt = valid ? attempt.credential.expiresAt : attempt.deadline;
   return {
-    state, method: attempt.method, expiresAt: valid ? attempt.credential.expiresAt : attempt.deadline,
+    state, method: attempt.method, stage: attempt.stage, expiresAt,
+    expiresInSeconds: Math.max(0, Math.ceil((expiresAt - now) / 1000)),
     ...(includeCredential && valid ? { [attempt.method === 'qr' ? 'qr' : 'code']: attempt.credential.value } : {}),
   };
+}
+
+function endAttempt(next, reason, statusCode) {
+  pairingFailure = { stage: attempt.stage, reason, ...(statusCode ? { statusCode } : {}) };
+  clearAttempt();
+  transition(next);
+}
+
+function setAttemptDeadline(pending, duration) {
+  clearTimeout(attemptTimer);
+  pending.deadline = Date.now() + duration;
+  attemptTimer = setTimeout(() => {
+    if (attempt === pending) endAttempt('pairing_expired', 'deadline_elapsed');
+  }, duration);
+}
+
+function codeFrom(error) {
+  return [error?.data, error?.output?.statusCode]
+    .find(code => Number.isInteger(code) && code >= 100 && code <= 599);
 }
 
 function failStorage() {
@@ -66,21 +97,29 @@ function connect(auth, pending) {
   });
   socket.ev.on('connection.update', async update => {
     if (connection !== current) return;
-    if (update.isNewLogin && attempt === pending && pending) pending.credential = undefined;
-    if (update.qr && pending && attempt === pending) {
-      if (pending.method === 'qr') {
-        pending.credential = { value: update.qr, expiresAt: Math.min(Date.now() + qrTtl, pending.deadline) };
-      } else if (!current.codeRequested) {
-        current.codeRequested = true;
-        try {
-          const code = await socket.requestPairingCode(pending.phone);
-          if (connection === current && attempt === pending) {
-            pending.credential = { value: code, expiresAt: pending.deadline };
-          }
-        } catch {
-          if (connection === current && attempt === pending) {
-            clearAttempt();
-            transition('pairing_failed');
+    if (pending && attempt === pending) {
+      if (update.isNewLogin && pending.stage !== 'finishing_link') {
+        pending.credential = undefined;
+        pending.stage = 'finishing_link';
+        setAttemptDeadline(pending, linkCompletionTtl);
+      } else if (update.qr && pending.stage !== 'finishing_link') {
+        if (pending.method === 'qr') {
+          pending.stage = 'qr_ready';
+          pending.credential = { value: update.qr, expiresAt: Math.min(Date.now() + qrTtl, pending.deadline) };
+        } else if (pending.stage === 'waiting_for_whatsapp') {
+          pending.stage = 'requesting_code';
+          try {
+            const code = await socket.requestPairingCode(pending.phone);
+            if (connection === current && attempt === pending && pending.stage === 'requesting_code') {
+              pending.stage = 'code_ready';
+              setAttemptDeadline(pending, codeDisplayTtl);
+              pending.credential = { value: code, expiresAt: pending.deadline };
+            }
+          } catch (error) {
+            if (connection === current && attempt === pending && pending.stage === 'requesting_code') {
+              const statusCode = codeFrom(error);
+              endAttempt('pairing_failed', 'code_request_failed', statusCode);
+            }
           }
         }
       }
@@ -91,6 +130,7 @@ function connect(auth, pending) {
       catch { failStorage(); }
       retries = 0;
       lastDisconnectCode = undefined;
+      pairingFailure = undefined;
       clearAttempt(false);
       transition('connected');
     } else if (update.connection === 'close') {
@@ -98,8 +138,7 @@ function connect(auth, pending) {
       const code = update.lastDisconnect?.error?.output?.statusCode;
       lastDisconnectCode = Number.isInteger(code) ? code : undefined;
       if (attempt && attempt === pending && ![DisconnectReason.loggedOut, DisconnectReason.restartRequired].includes(code)) {
-        clearAttempt();
-        transition('pairing_failed');
+        endAttempt('pairing_failed', 'connection_closed', lastDisconnectCode);
         return;
       }
       if (code === DisconnectReason.loggedOut) {
@@ -148,8 +187,9 @@ function control(request) {
       if (attempt?.method === method && attempt.phone === phone) return status(true);
       clearAttempt();
       lastDisconnectCode = undefined;
-      attempt = { method, phone, deadline: Date.now() + (method === 'qr' ? 120_000 : 60_000), auth: authSession() };
-      attemptTimer = setTimeout(() => { clearAttempt(); transition('pairing_expired'); }, attempt.deadline - Date.now());
+      pairingFailure = undefined;
+      attempt = { method, phone, stage: 'waiting_for_whatsapp', auth: authSession() };
+      setAttemptDeadline(attempt, method === 'qr' ? qrAttemptTtl : codeRequestTtl);
       transition('pairing');
       connect(attempt.auth, attempt);
       return status();
