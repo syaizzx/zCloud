@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Link2, Server } from 'lucide-react';
 import { AppShell } from '@/components/app-shell';
 import { StatusBadge } from '@/components/status-badge';
-import { formatCpu, formatRam } from '@/lib/format';
+import { formatCpu, formatIDR, formatRam } from '@/lib/format';
 import { panelRequest, type Instance, type PanelUser } from '@/lib/instances';
 
 interface Overview {
@@ -14,6 +14,7 @@ interface Overview {
   activePlans: number;
   pendingTrials: number;
   pendingInvoices: number;
+  refunds: { id: string; amountIDR: number; payment: { invoice: { number: string } } }[];
 }
 
 interface Inventory {
@@ -85,6 +86,16 @@ export default function OperatorPanel() {
             </div>
           ))}
         </dl>
+        {metrics.refunds?.length > 0 && (
+          <section className="mb-4 rounded-2xl border border-slate-200 bg-white p-5">
+            <h2 className="font-semibold">Pengembalian dana menunggu operator</h2>
+            <ul className="mt-3 space-y-1 text-sm">
+              {metrics.refunds.map(item => (
+                <li key={item.id}>{item.payment.invoice.number} · {formatIDR(item.amountIDR)}</li>
+              ))}
+            </ul>
+          </section>
+        )}
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1.55fr)_minmax(270px,1fr)]">
           <section className="rounded-2xl border border-slate-200 bg-white p-5">
             <div className="mb-4 flex items-center gap-2"><Server className="h-4 w-4 text-[#1948c8]" /><h2 className="font-semibold">Instance pelanggan</h2></div>

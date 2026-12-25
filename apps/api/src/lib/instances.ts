@@ -19,7 +19,7 @@ type Target = { engineId: string; engineIdentity: string };
 const socketPath = process.env.ZCLOUD_AGENT_SOCKET;
 const identityExists = /^[a-f0-9]{32}$/;
 
-function agent<T>(action: string, target?: Target, options?: { method?: string; phone?: string }): Promise<T> {
+export function agent<T>(action: string, target?: Target, options?: { method?: string; phone?: string; plan?: string; cpu?: number; memory?: number }): Promise<T> {
   if (!socketPath) return Promise.reject(new Error('Agent node belum dihubungkan.'));
   const body = JSON.stringify({ action, engineId: target?.engineId, identity: target?.engineIdentity, ...options });
   return new Promise((resolve, reject) => {
@@ -35,7 +35,7 @@ function agent<T>(action: string, target?: Target, options?: { method?: string; 
         if (result.length > 256 * 1024) request.destroy(new Error('Respons agent terlalu besar.'));
       });
       response.on('end', () => {
-        if (response.statusCode !== 200) return reject(new Error('Agent tidak dapat menjalankan operasi.'));
+        if (response.statusCode !== 200) return reject(Object.assign(new Error('Agent tidak dapat menjalankan operasi.'), { status: response.statusCode }));
         try { resolve(JSON.parse(result) as T); }
         catch { reject(new Error('Respons agent tidak valid.')); }
       });
@@ -55,10 +55,15 @@ export function registerManagedInstances(app: FastifyInstance, getSession: Sessi
     const session = await getSession(request);
     if (!session) return { status: 401, error: 'Belum masuk.' } as const;
     const row = await prisma.managedInstance.findFirst({
-      where: { id: request.params.id, ownerId: session.user.id }, select: privateInstanceFields,
+      where: { id: request.params.id, ownerId: session.user.id },
+      select: { ...privateInstanceFields, subscription: { select: { status: true, expiresAt: true } } },
     });
     if (!row) return { status: 404, error: 'Instance tidak ditemukan.' } as const;
-    return { row, user: session.user } as const;
+    const { subscription, ...instance } = row;
+    if (subscription && (subscription.status !== 'ACTIVE' || !subscription.expiresAt || subscription.expiresAt <= new Date())) {
+      return { status: 403, error: 'Masa aktif instance telah berakhir.' } as const;
+    }
+    return { row: instance, user: session.user } as const;
   }
 
   app.get('/api/instances', async (request, reply) => {
@@ -139,7 +144,7 @@ export function registerManagedInstances(app: FastifyInstance, getSession: Sessi
     ]);
     return {
       agentOnline: node !== null,
-      unassigned: (node ?? []).filter(row => row.desired !== 'deleting' && identityExists.test(row.identity) &&
+      unassigned: (node ?? []).filter(row => !row.id.startsWith('order-') && row.desired !== 'deleting' && identityExists.test(row.identity) &&
         !assigned.some(item => item.engineIdentity === row.identity))
         .map(row => ({ engineId: row.id, runtime: row.runtime, cpuMilli: row.cpu_milli, memoryMiB: row.memory_mib })),
       assigned: assigned.map(({ engineIdentity, ...item }) => ({
@@ -159,7 +164,7 @@ export function registerManagedInstances(app: FastifyInstance, getSession: Sessi
     }
     const list = await agent<EngineInstance[]>('list').catch(() => null);
     if (!list) return reply.code(503).send({ error: 'Agent node belum tersedia.' });
-    const target = list.find(row => row.id === engineId && row.desired !== 'deleting' && identityExists.test(row.identity));
+    const target = list.find(row => row.id === engineId && !row.id.startsWith('order-') && row.desired !== 'deleting' && identityExists.test(row.identity));
     if (!target) return reply.code(404).send({ error: 'Instance tidak ditemukan di node.' });
     const owner = await prisma.user.findUnique({ where: { email: email.trim().toLowerCase(), role: 'CUSTOMER', status: 'ACTIVE' } });
     if (!owner) return reply.code(404).send({ error: 'Akun pelanggan aktif tidak ditemukan.' });

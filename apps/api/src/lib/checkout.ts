@@ -1,0 +1,100 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
+import type { FastifyInstance } from 'fastify';
+import { prisma } from '@zcloud/database';
+import { agent } from './instances.js';
+
+const key = process.env.ZCLOUD_MIDTRANS_SERVER_KEY;
+const production = process.env.ZCLOUD_MIDTRANS_PRODUCTION === 'true';
+const checkoutHost = production ? 'app.midtrans.com' : 'app.sandbox.midtrans.com';
+const apiHost = production ? 'api.midtrans.com' : 'api.sandbox.midtrans.com';
+export const checkoutEnabled = Boolean(key);
+
+async function midtrans(host: string, path: string, body?: object) {
+  if (!key) throw new Error('Midtrans belum dikonfigurasi.');
+  const response = await fetch(`https://${host}${path}`, {
+    method: body ? 'POST' : 'GET',
+    headers: { Authorization: `Basic ${Buffer.from(key + ':').toString('base64')}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+    redirect: 'error',
+    signal: AbortSignal.timeout(8_000),
+  });
+  if (!response.ok) throw new Error('Midtrans gagal memproses permintaan.');
+  return response.json() as Promise<Record<string, unknown>>;
+}
+
+export async function checkoutUrl(invoice: { id: string; number: string; amountIDR: number; status: string; dueAt: Date }) {
+  if (!checkoutEnabled || invoice.status !== 'PENDING' || invoice.dueAt <= new Date()) return null;
+  const existing = await prisma.payment.findUnique({
+    where: { provider_externalId: { provider: 'midtrans', externalId: invoice.number } },
+  });
+  if (existing) return existing.status === 'PENDING' ? existing.checkoutUrl : null;
+  const order = await prisma.order.findFirstOrThrow({
+    where: { invoice: { id: invoice.id } },
+    include: { plan: true },
+  });
+  const { available } = await agent<{ available: { cpu_milli: number; memory_mib: number } }>('capacity');
+  if (available.cpu_milli < (order.purchasedCpuMilli ?? order.plan.cpuMilli) ||
+      available.memory_mib < (order.purchasedMemoryMiB ?? order.plan.memoryMiB)) return null;
+
+  const origin = process.env.ZCLOUD_AUTH_ORIGIN;
+  const snap = await midtrans(checkoutHost, '/snap/v1/transactions', {
+    transaction_details: { order_id: invoice.number, gross_amount: invoice.amountIDR },
+    ...(origin?.startsWith('https://') ? { callbacks: { finish: new URL('/billing', origin).href } } : {}),
+  });
+  if (typeof snap.redirect_url !== 'string') throw new Error('URL checkout Midtrans kosong.');
+  const url = new URL(snap.redirect_url);
+  if (url.origin !== `https://${checkoutHost}`) throw new Error('URL checkout Midtrans tidak valid.');
+  const payment = await prisma.payment.upsert({
+    where: { provider_externalId: { provider: 'midtrans', externalId: invoice.number } },
+    update: {},
+    create: { invoiceId: invoice.id, provider: 'midtrans', externalId: invoice.number, amountIDR: invoice.amountIDR, checkoutUrl: url.href },
+  });
+  return payment.status === 'PENDING' ? payment.checkoutUrl : null;
+}
+
+function matchesAmount(value: unknown, expected: number) {
+  return typeof value === 'string' && /^\d+(?:\.00)?$/.test(value) && Number(value) === expected;
+}
+
+export function registerCheckout(app: FastifyInstance, wakeProvisioning: () => void) {
+  app.post<{ Body: Record<string, unknown> }>('/api/billing/webhooks/midtrans', async (request, reply) => {
+    if (!key) return reply.code(404).send();
+    const { order_id, status_code, gross_amount, signature_key } = request.body ?? {};
+    if (typeof order_id !== 'string' || !/^[A-Za-z0-9-]{1,50}$/.test(order_id) ||
+        typeof status_code !== 'string' || !/^\d{3}$/.test(status_code) ||
+        typeof gross_amount !== 'string' || !/^\d{1,12}(?:\.00)?$/.test(gross_amount) ||
+        typeof signature_key !== 'string' || !/^[a-f0-9]{128}$/i.test(signature_key)) {
+      return reply.code(400).send({ error: 'Notifikasi pembayaran tidak valid.' });
+    }
+    const signature = createHash('sha512').update(order_id + status_code + gross_amount + key).digest();
+    if (!timingSafeEqual(signature, Buffer.from(signature_key, 'hex'))) return reply.code(403).send();
+    const payment = await prisma.payment.findUnique({
+      where: { provider_externalId: { provider: 'midtrans', externalId: order_id } },
+      include: { invoice: { include: { order: true } } },
+    });
+    if (!payment) return reply.code(404).send();
+    if (!matchesAmount(gross_amount, payment.amountIDR)) return reply.code(400).send();
+    if (payment.status === 'SETTLED') return { ok: true };
+
+    const verified = await midtrans(apiHost, `/v2/${encodeURIComponent(order_id)}/status`);
+    if (verified.order_id !== order_id || verified.currency !== 'IDR' ||
+        !matchesAmount(verified.gross_amount, payment.amountIDR)) return reply.code(400).send();
+    const paid = verified.transaction_status === 'settlement' ||
+      (verified.transaction_status === 'capture' && verified.fraud_status === 'accept');
+    if (!paid) return { ok: true };
+
+    const paidAt = new Date();
+    await prisma.$transaction(async tx => {
+      const settled = await tx.payment.updateMany({
+        where: { id: payment.id, status: 'PENDING' },
+        data: { status: 'SETTLED', paidAt },
+      });
+      if (!settled.count) return;
+      await tx.invoice.update({ where: { id: payment.invoiceId }, data: { status: 'PAID', paidAt } });
+      await tx.order.update({ where: { id: payment.invoice.orderId }, data: { status: 'PAID' } });
+      await tx.auditLog.create({ data: { action: 'billing.payment.settled', targetType: 'Invoice', targetId: payment.invoiceId } });
+    });
+    wakeProvisioning();
+    return { ok: true };
+  });
+}

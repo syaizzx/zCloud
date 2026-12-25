@@ -15,13 +15,15 @@ interface OverviewResponse {
     role: 'ADMIN' | 'CUSTOMER';
     trialClaim?: { status: string; expiresAt: string | null } | null;
   };
+  checkoutEnabled: boolean;
   invoices: Array<{
     id: string;
     number: string;
     amountIDR: number;
     status: string;
     dueAt: string;
-    order?: { plan?: { name: string } };
+    subscriptionId?: string | null;
+    order?: { status: string; plan?: { name: string } };
   }>;
 }
 
@@ -56,6 +58,26 @@ export default function BillingPage() {
     void loadData().catch(() => setNotice({ text: 'Layanan billing sementara tidak tersedia.', isError: true }));
   }, [loadData]);
 
+  useEffect(() => {
+    const timer = setInterval(() => void loadData().catch(() => {}), 15_000);
+    return () => clearInterval(timer);
+  }, [loadData]);
+
+  async function resumeCheckout(id: string) {
+    setBusySlug(id);
+    setNotice(null);
+    try {
+      const res = await fetch(`/api/billing/invoices/${id}/checkout`, { method: 'POST' });
+      const data = (await res.json()) as { checkoutUrl?: string; error?: string };
+      if (res.ok && data.checkoutUrl) window.location.assign(data.checkoutUrl);
+      else setNotice({ text: data.error ?? 'Checkout sementara tidak tersedia.', isError: true });
+    } catch {
+      setNotice({ text: 'Checkout sementara tidak tersedia.', isError: true });
+    } finally {
+      setBusySlug(null);
+    }
+  }
+
   async function handleOrder(slug: string) {
     setBusySlug(slug);
     setNotice(null);
@@ -69,12 +91,16 @@ export default function BillingPage() {
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
         type?: string;
+        checkoutUrl?: string | null;
         invoice?: { number: string; amountIDR: number };
       };
       if (!res.ok) {
         setNotice({ text: data.error ?? 'Gagal membuat pesanan.', isError: true });
       } else if (data.type === 'trial') {
         setNotice({ text: 'Permintaan trial Play tersimpan. Cek statusnya di Dashboard.', isError: false });
+      } else if (data.checkoutUrl) {
+        window.location.assign(data.checkoutUrl);
+        return;
       } else {
         setNotice({
           text: `Invoice ${data.invoice?.number ?? ''} berhasil dibuat (${formatIDR(data.invoice?.amountIDR ?? 0)}).`,
@@ -98,7 +124,9 @@ export default function BillingPage() {
       <div className="mb-6">
         <h1 className="text-2xl font-semibold tracking-tight">Billing &amp; Paket</h1>
         <p className="mt-0.5 text-sm text-slate-500">
-          Ajukan trial Play atau buat invoice paket bulanan. Pembayaran akan tersedia setelah gateway aktif.
+          {overview?.checkoutEnabled
+            ? 'Bayar paket bulanan untuk membuat instance otomatis, atau ajukan trial Play.'
+            : 'Ajukan trial Play atau buat invoice paket bulanan. Pembayaran online belum aktif.'}
         </p>
       </div>
 
@@ -154,7 +182,7 @@ export default function BillingPage() {
                   ? 'Memproses...'
                   : plan.isTrial
                     ? trialClaimed ? 'Sudah diklaim' : 'Ajukan Trial Play'
-                    : `Buat Invoice ${plan.name}`}
+                    : `${overview?.checkoutEnabled ? 'Beli' : 'Buat Invoice'} ${plan.name}`}
               </button>
             </article>
           );
@@ -165,7 +193,7 @@ export default function BillingPage() {
         <div className="mb-4">
           <h2 className="text-base font-semibold">Riwayat Invoice</h2>
           <p className="text-xs text-slate-500">
-            Tagihan PENDING siap diteruskan ke payment gateway pada fase integrasi Midtrans.
+            Lihat status pembayaran dan aktivasi instance.
           </p>
         </div>
 
@@ -189,7 +217,20 @@ export default function BillingPage() {
                     <td className="font-mono-code py-3 pr-4 text-xs">{inv.number}</td>
                     <td className="py-3 pr-4">{inv.order?.plan?.name ?? 'Paket'}</td>
                     <td className="py-3 pr-4">{formatIDR(inv.amountIDR)}</td>
-                    <td className="py-3 pr-4"><StatusBadge label={inv.status} /></td>
+                    <td className="py-3 pr-4">
+                      <StatusBadge label={inv.status} />
+                      {inv.order?.status === 'REFUND_PENDING' && (
+                        <p className="mt-1 text-xs text-slate-600">Pengembalian dana menunggu operator.</p>
+                      )}
+                      {inv.status === 'PAID' && inv.order?.status === 'PAID' && !inv.subscriptionId && (
+                        <p className="mt-1 text-xs text-slate-600">Instance sedang disiapkan.</p>
+                      )}
+                      {inv.subscriptionId && <a className="mt-1 block text-xs text-[#1948c8]" href="/instances">Lihat instance</a>}
+                      {overview?.checkoutEnabled && inv.status === 'PENDING' && (
+                        <button type="button" disabled={busySlug !== null} onClick={() => void resumeCheckout(inv.id)}
+                          className="mt-1 block text-xs font-semibold text-[#1948c8] disabled:opacity-50">Bayar invoice</button>
+                      )}
+                    </td>
                     <td className="py-3">{formatDate(inv.dueAt)}</td>
                   </tr>
                 ))

@@ -164,6 +164,9 @@ model Order {
   amountIDR      Int
   idempotencyKey String
   reservedUntil  DateTime?
+  purchasedCpuMilli Int?
+  purchasedMemoryMiB Int?
+  purchasedDurationDays Int?
   createdAt      DateTime    @default(now())
   updatedAt      DateTime    @updatedAt
 
@@ -193,6 +196,7 @@ model Subscription {
 
   user       User        @relation(fields: [userId], references: [id], onDelete: Restrict)
   plan       Plan        @relation(fields: [planId], references: [id], onDelete: Restrict)
+  managedInstance ManagedInstance?
   trialClaim TrialClaim?
   orders     Order[]
   invoices   Invoice[]
@@ -302,11 +306,13 @@ model ManagedInstance {
   ownerId        String
   engineId       String
   engineIdentity String   @unique
+  subscriptionId String?  @unique
   name           String
   runtime        String
   createdAt      DateTime @default(now())
 
   owner User @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
 
   @@index([ownerId])
   @@map("managed_instances")

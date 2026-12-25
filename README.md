@@ -47,7 +47,7 @@ Jalankan `pnpm dev:api` dan `pnpm dev:web` pada terminal terpisah. Buka `http://
 
 ## Akun, billing, dan panel
 
-Daftar dan masuk melalui web. Pelanggan dapat melihat paket, mengajukan trial Play, dan membuat invoice pending. Trial tercatat menunggu penyediaan instance. Integrasi payment gateway dan provisioning bot dari web mengikuti [roadmap](ROADMAP.md).
+Daftar dan masuk melalui web. Pelanggan dapat melihat paket, mengajukan trial Play, atau membeli paket melalui Midtrans jika pembayaran telah diaktifkan. Permintaan trial Play masih menunggu penyiapan instance.
 
 Untuk memberi akses operator, buat satu akun lewat web lalu jalankan perintah berikut dari `/opt/zcloud`. Ganti alamat contoh dengan email akun operator.
 
@@ -68,7 +68,15 @@ sudo env ZCLOUD_AGENT_GROUP=1000 "$(command -v node)" engine/agent.mjs
 
 Biarkan agent berjalan. Agent menggunakan database SQLite operator dan menerima operasi melalui soket Unix di direktori tadi. API Docker mengakses soket tersebut sebagai grup 1000. Untuk database node yang disimpan di lokasi khusus, teruskan `ZCLOUD_STATE_DIR` yang sama saat menjalankan agent.
 
-Di `/panel`, pilih instance yang sudah dibuat lewat CLI, isi nama dan email akun pelanggan, lalu tautkan. Pelanggan dapat membuka **Instance Saya** untuk melihat status, resource, log read-only, mengatur daya, dan pairing. QR web memerlukan image WhatsApp terbaru. Identitas generasi mesin dibuat otomatis untuk instance lama saat engine membaca database. Penautan paket berbayar dan trial ke provisioning otomatis masih mengikuti roadmap.
+Di `/panel`, pilih instance yang sudah dibuat lewat CLI, isi nama dan email akun pelanggan, lalu tautkan. Pelanggan dapat membuka **Instance Saya** untuk melihat status, resource, log read-only, mengatur daya, dan pairing. QR web memerlukan image WhatsApp terbaru. Identitas generasi mesin dibuat otomatis untuk instance lama saat engine membaca database.
+
+### Aktifkan pembelian otomatis
+
+Jalankan agent, build image WhatsApp, dan pastikan node memiliki kapasitas untuk paket yang dijual. Samakan batas paket CLI dan katalog PostgreSQL untuk Starter (500 millicore, 512 MiB), Medium (1000 millicore, 1024 MiB), dan High (2000 millicore, 2048 MiB).
+
+Untuk menguji Midtrans Sandbox, isi `ZCLOUD_MIDTRANS_SERVER_KEY` di `/opt/zcloud/.env` dengan Server Key Sandbox dan biarkan `ZCLOUD_MIDTRANS_PRODUCTION=false`. Jalankan ulang installer. Di Midtrans, atur Payment Notification URL ke `https://domain-zcloud.example/api/billing/webhooks/midtrans`. Gunakan domain deployment yang dapat diakses dari Midtrans. Uji dengan transaksi sandbox sebelum mengganti kunci dan mode ke produksi.
+
+Checkout memeriksa kapasitas saat tautan dibuat. Setelah webhook diverifikasi ke Midtrans, pesanan dibayar masuk antrean provisioning. Instance muncul di **Instance Saya** setelah runtime sehat, dan masa aktif dimulai saat itu. Pelanggan kemudian melakukan pairing WhatsApp. Instance otomatis dihentikan setelah masa aktif berakhir. Jika kapasitas habis setelah pelanggan membayar, permintaan refund muncul di panel operator untuk diproses di Midtrans.
 
 ## Paket awal
 

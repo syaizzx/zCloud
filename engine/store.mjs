@@ -105,24 +105,27 @@ export function getInstance(db, id, expectedIdentity) {
   return row;
 }
 
-export function reserve(db, id, planId, runtime) {
+export function reserve(db, id, planId, runtime, expected) {
   return atomic(db, () => {
     const node = getNode(db);
     const existing = db.prepare('SELECT * FROM instances WHERE id = ?').get(id);
     if (existing) {
-      if (existing.plan_id !== planId || existing.runtime !== runtime || existing.desired === 'deleting') {
+      if ((expected && (existing.identity !== expected.identity || existing.cpu_milli !== expected.cpu || existing.memory_mib !== expected.memory)) || existing.plan_id !== planId || existing.runtime !== runtime || existing.desired === 'deleting') {
         throw new Error('ID instance sudah dipakai oleh konfigurasi lain atau sedang dihapus.');
       }
       return existing;
     }
     const plan = db.prepare('SELECT * FROM plans WHERE id = ?').get(planId);
     if (!plan) throw new Error(`Paket ${planId} tidak ditemukan.`);
+    if (expected && (plan.cpu_milli !== expected.cpu || plan.memory_mib !== expected.memory)) {
+      throw new Error('Batas CPU/RAM paket node berbeda dari pesanan.');
+    }
     const used = allocation(db);
     if (used.cpu_milli + plan.cpu_milli > node.cpu_milli || used.memory_mib + plan.memory_mib > node.memory_mib) {
       throw new Error('Kapasitas CPU/RAM node tidak cukup untuk paket ini.');
     }
     db.prepare("INSERT INTO instances (id, plan_id, cpu_milli, memory_mib, runtime, desired, identity) VALUES (?, ?, ?, ?, ?, 'running', ?)")
-      .run(id, planId, plan.cpu_milli, plan.memory_mib, runtime, randomUUID().replaceAll('-', ''));
+      .run(id, planId, plan.cpu_milli, plan.memory_mib, runtime, expected?.identity ?? randomUUID().replaceAll('-', ''));
     if (runtime === 'whatsapp') {
       db.prepare('INSERT INTO session_keys VALUES (?, ?)').run(id, randomBytes(32).toString('base64'));
     }
