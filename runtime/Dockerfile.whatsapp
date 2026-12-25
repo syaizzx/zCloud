@@ -1,12 +1,10 @@
-# syntax=docker/dockerfile:1
 FROM node:24.13.0-alpine
 WORKDIR /app
-COPY --chmod=0644 package.json package-lock.json ./
-RUN --mount=type=secret,id=proxy_ca,target=/run/secrets/proxy_ca \
-    if [ -s /run/secrets/proxy_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/proxy_ca; fi; \
-    npm ci --omit=dev --ignore-scripts --no-audit --no-fund && npm cache clean --force
-COPY --chmod=0644 auth.mjs control.mjs whatsapp.mjs ./
-RUN mkdir /state && touch /state/.keep && chown -R node:node /state && chmod 0700 /state
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund && npm cache clean --force
+COPY auth.mjs control.mjs whatsapp.mjs ./
+RUN chmod 0644 auth.mjs control.mjs whatsapp.mjs \
+    && mkdir /state && touch /state/.keep && chown -R node:node /state && chmod 0700 /state
 USER node
 HEALTHCHECK --interval=15s --timeout=6s --start-period=10s CMD printf '%s' '{"action":"whatsapp-status"}' | node control.mjs
 CMD ["node", "whatsapp.mjs"]
