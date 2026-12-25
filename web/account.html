@@ -26,14 +26,14 @@
     </div>
     <section class="account-card" aria-labelledby="account-title">
       <h2 id="account-title">{{title}}</h2>
-      <p class="availability">Akses akun belum dibuka.</p>
-      <form method="post">
+      <p class="availability">{{availability}}</p>
+      <form id="auth-form" method="post" data-mode="{{mode}}" data-plan="{{planSlug}}">
         {{nameField}}
         <label for="email">Email</label>
-        <input id="email" type="email" autocomplete="email" placeholder="nama@contoh.com" required>
+        <input id="email" name="email" type="email" autocomplete="email" placeholder="nama@contoh.com" required>
         <label for="password">Kata sandi</label>
-        <input id="password" type="password" autocomplete="{{passwordAutocomplete}}" {{passwordRule}} required>
-        <button class="button button-dark" type="submit">{{button}}</button>
+        <input id="password" name="password" type="password" autocomplete="{{passwordAutocomplete}}" {{passwordRule}} required>
+        <button class="button button-dark" id="auth-submit" type="submit">{{button}}</button>
         <p class="form-status" role="status" hidden></p>
       </form>
       <p class="account-alternate">{{alternatePrompt}} <a href="{{alternateUrl}}">{{alternateLabel}}</a></p>

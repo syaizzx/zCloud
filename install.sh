@@ -118,16 +118,27 @@ else
   mv -- "$config" "$env_file"
 fi
 
+if ! grep -q '^POSTGRES_PASSWORD=' "$env_file"; then
+  pg_password=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
+  config=$(mktemp "$install_dir/.env.XXXXXX")
+  cat "$env_file" > "$config"
+  printf 'POSTGRES_DB=zcloud\nPOSTGRES_USER=zcloud\nPOSTGRES_PASSWORD=%s\n' "$pg_password" >> "$config"
+  chmod 0600 "$config"
+  mv -- "$config" "$env_file"
+fi
+
 if [[ "$source_dir" != "$install_dir" ]]; then
-  install -m 0644 "$source_dir"/{Dockerfile,.dockerignore,compose.yml,compose.https.yml,server.mjs} "$install_dir/"
-  install -d "$install_dir/web"
-  install -m 0644 "$source_dir"/web/{index.html,account.html,style.css,landing.js,account.js,plans.mjs} "$install_dir/web/"
+  install -m 0644 "$source_dir"/{Dockerfile,.dockerignore,compose.yml,compose.https.yml,package.json,server.mjs} "$install_dir/"
+  install -d "$install_dir/lib" "$install_dir/prisma" "$install_dir/web"
+  install -m 0644 "$source_dir"/lib/*.mjs "$install_dir/lib/"
+  install -m 0644 "$source_dir"/prisma/{schema.prisma,seed.mjs} "$install_dir/prisma/"
+  install -m 0644 "$source_dir"/web/{index.html,account.html,dashboard.html,billing.html,style.css,app.css,landing.js,account.js,dashboard.js,billing.js,plans.mjs} "$install_dir/web/"
   install -D -m 0644 "$source_dir/infra/Caddyfile" "$install_dir/infra/Caddyfile"
 fi
 
 cd -- "$install_dir"
 # Parameter deployment dibaca dari file yang dibuat installer.
-unset ZCLOUD_SITE ZCLOUD_BIND ZCLOUD_HTTP_PORT
+unset ZCLOUD_SITE ZCLOUD_BIND ZCLOUD_HTTP_PORT POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD
 compose=(docker compose --env-file "$env_file" -f compose.yml)
 curl_args=()
 if [[ "$site" == :80 ]]; then
@@ -138,6 +149,8 @@ else
   curl_args+=(--resolve "$site:443:127.0.0.1")
 fi
 
+"${compose[@]}" up --build -d --wait --wait-timeout 60 postgres
+"${compose[@]}" run --rm --no-deps --entrypoint sh web -c "npx prisma db push --skip-generate && node prisma/seed.mjs"
 "${compose[@]}" up --build -d --wait --wait-timeout 60
 for ((attempt=1; attempt<=20; attempt++)); do
   if result=$(curl -fsS --noproxy '*' --connect-timeout 2 --max-time 3 "${curl_args[@]}" "$url/healthz" 2>/dev/null) &&

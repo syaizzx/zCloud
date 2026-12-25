@@ -1,0 +1,296 @@
+// zCloud Web — Prisma Schema (PostgreSQL internal via Docker Compose)
+// Tahap 1 (aktif): User, Session, Plan
+// Tahap 2 (siap): TrialClaim, Order, Subscription, Invoice, Payment, Refund, WebhookEvent, AuditLog
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  CUSTOMER
+  ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum TrialStatus {
+  ACTIVE
+  EXPIRED
+  CONVERTED
+}
+
+enum OrderType {
+  NEW
+  RENEWAL
+  UPGRADE
+}
+
+enum OrderStatus {
+  PENDING
+  PAID
+  CANCELLED
+  EXPIRED
+  REFUND_PENDING
+}
+
+enum SubscriptionStatus {
+  PENDING
+  ACTIVE
+  EXPIRED
+  SUSPENDED
+  TERMINATED
+}
+
+enum InvoiceStatus {
+  PENDING
+  PAID
+  EXPIRED
+  CANCELLED
+  REFUNDED
+}
+
+enum PaymentStatus {
+  PENDING
+  SETTLED
+  FAILED
+  EXPIRED
+  REFUNDED
+}
+
+enum RefundStatus {
+  PENDING
+  PROCESSING
+  SUCCEEDED
+  FAILED
+}
+
+model User {
+  id              String     @id @default(cuid())
+  name            String
+  email           String     @unique
+  passwordHash    String
+  role            UserRole   @default(CUSTOMER)
+  status          UserStatus @default(ACTIVE)
+  emailVerifiedAt DateTime?
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  sessions      Session[]
+  trialClaim    TrialClaim?
+  orders        Order[]
+  subscriptions Subscription[]
+  invoices      Invoice[]
+  auditLogs     AuditLog[]     @relation("AuditActor")
+
+  @@index([status])
+  @@map("users")
+}
+
+model Session {
+  id         String    @id @default(cuid())
+  userId     String
+  // Token acak hanya dikirim via cookie HttpOnly; database hanya menyimpan hash SHA-256.
+  tokenHash  String    @unique
+  ipAddress  String?
+  userAgent  String?
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+  lastSeenAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@map("sessions")
+}
+
+model Plan {
+  id           String   @id @default(cuid())
+  slug         String   @unique
+  name         String
+  description  String
+  priceIDR     Int
+  durationDays Int
+  cpuMilli     Int
+  memoryMiB    Int
+  storageMiB   Int      @default(1024)
+  maxSessions  Int      @default(1)
+  isTrial      Boolean  @default(false)
+  isFeatured   Boolean  @default(false)
+  isActive     Boolean  @default(true)
+  sortOrder    Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  orders        Order[]
+  subscriptions Subscription[]
+
+  @@index([isActive, sortOrder])
+  @@map("plans")
+}
+
+model TrialClaim {
+  id             String      @id @default(cuid())
+  userId         String      @unique
+  subscriptionId String?     @unique
+  status         TrialStatus @default(ACTIVE)
+  claimedAt      DateTime    @default(now())
+  expiresAt      DateTime
+  convertedAt    DateTime?
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+
+  @@index([status, expiresAt])
+  @@map("trial_claims")
+}
+
+model Order {
+  id             String      @id @default(cuid())
+  userId         String
+  planId         String
+  subscriptionId String?
+  type           OrderType   @default(NEW)
+  status         OrderStatus @default(PENDING)
+  amountIDR      Int
+  idempotencyKey String      @unique
+  reservedUntil  DateTime?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Restrict)
+  plan         Plan          @relation(fields: [planId], references: [id], onDelete: Restrict)
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  invoice      Invoice?
+
+  @@index([userId, createdAt])
+  @@index([status, reservedUntil])
+  @@map("orders")
+}
+
+model Subscription {
+  id          String             @id @default(cuid())
+  userId      String
+  planId      String
+  label       String?
+  status      SubscriptionStatus @default(PENDING)
+  startsAt    DateTime?
+  expiresAt   DateTime?
+  graceEndsAt DateTime?
+  suspendedAt DateTime?
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  user       User        @relation(fields: [userId], references: [id], onDelete: Restrict)
+  plan       Plan        @relation(fields: [planId], references: [id], onDelete: Restrict)
+  trialClaim TrialClaim?
+  orders     Order[]
+  invoices   Invoice[]
+
+  @@index([userId, status])
+  @@index([status, expiresAt])
+  @@map("subscriptions")
+}
+
+model Invoice {
+  id             String        @id @default(cuid())
+  number         String        @unique
+  userId         String
+  orderId        String        @unique
+  subscriptionId String?
+  amountIDR      Int
+  status         InvoiceStatus @default(PENDING)
+  dueAt          DateTime
+  paidAt         DateTime?
+  expiredAt      DateTime?
+  cancelledAt    DateTime?
+  refundedAt     DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Restrict)
+  order        Order         @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  payments     Payment[]
+
+  @@index([userId, status])
+  @@index([status, dueAt])
+  @@map("invoices")
+}
+
+model Payment {
+  id          String        @id @default(cuid())
+  invoiceId   String
+  provider    String
+  externalId  String
+  method      String?
+  amountIDR   Int
+  status      PaymentStatus @default(PENDING)
+  checkoutUrl String?
+  paidAt      DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  refund  Refund?
+
+  @@unique([provider, externalId])
+  @@index([invoiceId, status])
+  @@map("payments")
+}
+
+model Refund {
+  id               String       @id @default(cuid())
+  paymentId        String       @unique
+  reason           String
+  amountIDR        Int
+  status           RefundStatus @default(PENDING)
+  providerRefundId String?      @unique
+  lastError        String?
+  processedAt      DateTime?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@index([status])
+  @@map("refunds")
+}
+
+model WebhookEvent {
+  id          String    @id @default(cuid())
+  provider    String
+  eventKey    String
+  eventType   String
+  payloadHash String
+  processedAt DateTime?
+  error       String?
+  createdAt   DateTime  @default(now())
+
+  @@unique([provider, eventKey])
+  @@map("webhook_events")
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  action     String
+  targetType String?
+  targetId   String?
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  actor User? @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([actorId, createdAt])
+  @@index([targetType, targetId])
+  @@map("audit_logs")
+}

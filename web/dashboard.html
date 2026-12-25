@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Dashboard — zCloud</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/app.css">
+  <script src="/dashboard.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="/"><span>z</span>zCloud</a>
+      <nav class="nav" aria-label="Menu dashboard">
+        <a class="active" href="/dashboard">Ringkasan</a>
+        <a href="/billing">Billing &amp; Paket</a>
+        <button type="button" id="btnLogout">Keluar</button>
+      </nav>
+      <div class="user-box">
+        <strong id="userName">Memuat...</strong>
+        <span id="userEmail"></span>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div class="head">
+        <div>
+          <h1>Dashboard Customer</h1>
+          <p>Ringkasan langganan, status trial Play, dan tagihan akun Anda.</p>
+        </div>
+        <a class="btn btn-primary" href="/billing">+ Pilih Paket</a>
+      </div>
+
+      <div class="notice" id="notice" hidden></div>
+
+      <section class="kpis" aria-label="Ringkasan akun">
+        <div class="kpi"><span>Langganan Aktif</span><strong id="kpiSubs">0</strong><small>Total instance terdaftar</small></div>
+        <div class="kpi"><span>Status Trial Play</span><strong id="kpiTrial">Belum diklaim</strong><small id="kpiTrialSub">Gratis 3 hari (1× per akun)</small></div>
+        <div class="kpi"><span>Invoice Pending</span><strong id="kpiPending">0</strong><small>Menunggu pembayaran</small></div>
+        <div class="kpi"><span>Total Tagihan Pending</span><strong id="kpiPendingAmt">Rp0</strong><small>Dalam rupiah</small></div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <h2>Langganan &amp; Instance</h2>
+            <p>Status Langganan, Container, dan WhatsApp selalu dipisahkan.</p>
+          </div>
+          <a class="btn btn-ghost btn-sm" href="/billing">Kelola Paket</a>
+        </div>
+        <div id="subList"><p class="empty">Memuat data langganan...</p></div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <h2>Invoice Terbaru</h2>
+            <p>Riwayat tagihan yang tersimpan di PostgreSQL.</p>
+          </div>
+          <a class="btn btn-ghost btn-sm" href="/billing">Lihat semua</a>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>No. Invoice</th><th>Paket</th><th>Nominal</th><th>Status</th><th>Jatuh Tempo</th></tr>
+            </thead>
+            <tbody id="invList">
+              <tr><td colspan="5" class="empty">Memuat invoice...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

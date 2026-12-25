@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Billing &amp; Paket — zCloud</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/app.css">
+  <script src="/billing.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="/"><span>z</span>zCloud</a>
+      <nav class="nav" aria-label="Menu billing">
+        <a href="/dashboard">Ringkasan</a>
+        <a class="active" href="/billing">Billing &amp; Paket</a>
+        <button type="button" id="btnLogout">Keluar</button>
+      </nav>
+      <div class="user-box">
+        <strong id="userName">Memuat...</strong>
+        <span id="userEmail"></span>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div class="head">
+        <div>
+          <h1>Billing &amp; Paket</h1>
+          <p>Pilih paket hosting atau aktifkan trial Play 3 hari. Semua nominal dalam rupiah (integer).</p>
+        </div>
+      </div>
+
+      <div class="notice" id="notice" hidden></div>
+
+      <section class="plan-grid" id="planGrid" aria-label="Daftar paket hosting">
+        <p class="empty">Memuat katalog paket...</p>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <h2>Riwayat Invoice</h2>
+            <p>Tagihan berstatus PENDING dapat diteruskan ke gateway pembayaran pada fase integrasi Midtrans.</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>No. Invoice</th><th>Paket</th><th>Nominal</th><th>Status</th><th>Jatuh Tempo</th></tr>
+            </thead>
+            <tbody id="invList">
+              <tr><td colspan="5" class="empty">Memuat invoice...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>
