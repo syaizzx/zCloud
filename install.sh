@@ -6,10 +6,11 @@ fail() { printf 'zCloud: %s\n' "$*" >&2; exit 1; }
 
 usage() {
   cat <<'HELP'
-Pemakaian: bash install.sh [--dir DIR] [--port PORT | --domain DOMAIN]
+Pemakaian: bash install.sh [--dir DIR] [--port PORT] [--public-ip] [--domain DOMAIN]
 
   --dir DIR        Folder deployment (default /opt/zcloud).
-  --port PORT      Port HTTP lokal (default 3000). Hanya bind ke 127.0.0.1.
+  --port PORT      Port HTTP (default 3000). Akses lokal secara default.
+  --public-ip      Buka akses HTTP lewat IP VPS. Bisa dipakai bersama --port.
   --domain DOMAIN  Domain publik untuk HTTPS. Gunakan port 80 dan 443.
   --help           Tampilkan bantuan.
 
@@ -23,6 +24,7 @@ source_dir=$(cd -- "$(dirname -- "$0")" && pwd -P)
 install_dir=/opt/zcloud
 domain=''
 port=''
+public_ip=false
 while (($#)); do
   case "$1" in
     --dir|--port|--domain)
@@ -34,13 +36,14 @@ while (($#)); do
       esac
       shift 2
       ;;
+    --public-ip) public_ip=true; shift ;;
     --help|-h) usage; exit 0 ;;
     *) fail "Opsi tidak dikenal: $1" ;;
   esac
 done
 
 if [[ -n "$domain" ]]; then
-  [[ -z "$port" ]] || fail 'Pilih --domain atau --port.'
+  [[ -z "$port" && "$public_ip" == false ]] || fail 'Pilih --domain atau mode HTTP dengan --port dan/atau --public-ip.'
   domain_pattern='^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$'
   [[ ${#domain} -le 253 && "$domain" =~ $domain_pattern ]] || fail 'Masukkan domain publik yang valid.'
 elif [[ -n "$port" ]]; then
@@ -85,13 +88,25 @@ env_file="$install_dir/.env"
 if [[ -f "$env_file" ]]; then
   site=$(sed -n 's/^ZCLOUD_SITE=//p' "$env_file")
   current_port=$(sed -n 's/^ZCLOUD_HTTP_PORT=//p' "$env_file")
+  bind=$(sed -n 's/^ZCLOUD_BIND=//p' "$env_file")
   if [[ -n "$domain" && "$domain" != "$site" ]] || [[ -n "$port" && "$port" != "$current_port" ]]; then
     fail "Konfigurasi sudah tersimpan di $env_file. Pilih nilai yang sama untuk menjalankan ulang installer."
+  fi
+  if "$public_ip"; then
+    [[ "$site" == :80 ]] || fail '--public-ip hanya berlaku untuk instalasi HTTP.'
+    if [[ "$bind" != 0.0.0.0 ]]; then
+      bind=0.0.0.0
+      config=$(mktemp "$install_dir/.env.XXXXXX")
+      sed '/^ZCLOUD_BIND=/d' "$env_file" > "$config"
+      printf 'ZCLOUD_BIND=%s\n' "$bind" >> "$config"
+      mv -- "$config" "$env_file"
+    fi
   fi
 else
   site=:80
   bind=127.0.0.1
   current_port=${port:-3000}
+  if "$public_ip"; then bind=0.0.0.0; fi
   if [[ -n "$domain" ]]; then
     site=$domain
     bind=0.0.0.0
@@ -105,7 +120,8 @@ fi
 
 if [[ "$source_dir" != "$install_dir" ]]; then
   install -m 0644 "$source_dir"/{Dockerfile,.dockerignore,compose.yml,compose.https.yml,server.mjs} "$install_dir/"
-  install -D -m 0644 "$source_dir/web/index.html" "$install_dir/web/index.html"
+  install -d "$install_dir/web"
+  install -m 0644 "$source_dir"/web/{index.html,account.html,style.css,hero.js,account.js,plans.mjs} "$install_dir/web/"
   install -D -m 0644 "$source_dir/infra/Caddyfile" "$install_dir/infra/Caddyfile"
 fi
 
@@ -127,6 +143,9 @@ for ((attempt=1; attempt<=20; attempt++)); do
   if result=$(curl -fsS --noproxy '*' --connect-timeout 2 --max-time 3 "${curl_args[@]}" "$url/healthz" 2>/dev/null) &&
       [[ "$result" == *'"service":"zcloud-web"'* ]]; then
     printf '\nzCloud berjalan di %s\nFolder deployment: %s\n' "$url" "$install_dir"
+    if [[ "$site" == :80 && "$bind" == 0.0.0.0 ]]; then
+      printf 'Akses publik: gunakan alamat IPv4 publik VPS dengan port %s.\n' "$current_port"
+    fi
     exit 0
   fi
   sleep 2

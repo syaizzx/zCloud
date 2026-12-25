@@ -1,41 +1,59 @@
 # zCloud
 
-Fondasi web untuk managed WhatsApp bot hosting di satu VPS. Rilis awal berisi landing page, simulasi interaktif, Caddy dan endpoint kesehatan. Checkout, pairing dan kontrol bot pada landing page adalah demo browser. Operator dapat menguji node, paket, dan runtime WhatsApp dari terminal. Autentikasi pelanggan, integrasi web, dan pembayaran mengikuti [roadmap](ROADMAP.md).
+zCloud adalah platform hosting bot WhatsApp untuk satu VPS. Web mencakup halaman produk, paket, masuk, dan daftar. Autentikasi pelanggan, aktivasi paket, dan pembayaran mengikuti [roadmap](ROADMAP.md). Engine node dan runtime WhatsApp dapat dijalankan terpisah dari antarmuka web.
 
-## Instal di Ubuntu 24.04 LTS
+## Instalasi
 
-Untuk server publik, arahkan DNS domain ke VPS dan izinkan koneksi masuk TCP pada port 80 dan 443. Instal Git jika VPS belum memilikinya.
+### VPS Ubuntu 24.04
+
+Jika Git belum tersedia, pasang dengan `sudo apt update && sudo apt install -y git`. Kemudian ambil repositori publik:
 
 ```bash
 git clone https://github.com/syaizzx/zCloud.git
 cd zCloud
-sudo bash install.sh --domain zcloud.example.com
 ```
 
-Ganti `zcloud.example.com` dengan domainmu. Installer menyiapkan Docker Engine, Compose v2 dan curl bila diperlukan di Ubuntu 24.04. Caddy akan mengurus sertifikat HTTPS. File deployment disimpan di `/opt/zcloud` dan Caddy menyimpan datanya di volume Docker.
+Pilih satu mode dan jalankan perintahnya dari folder `zCloud`.
 
-Untuk uji HTTP tanpa domain, jalankan perintah berikut dari checkout. Web hanya dapat diakses melalui loopback server pada `http://127.0.0.1:3000`.
+| Mode | Perintah | Akses |
+|---|---|---|
+| Lokal | `sudo bash install.sh --port 3000` | `http://127.0.0.1:3000` dari VPS |
+| IPv4 publik | `sudo bash install.sh --public-ip --port 3000` | HTTP melalui alamat IPv4 publik VPS dan port 3000 |
+| Domain HTTPS | `sudo bash install.sh --domain zcloud.example.com` | HTTPS melalui domain yang diarahkan ke VPS |
+
+Untuk IPv4 publik, izinkan TCP pada port yang dipilih di firewall dan security group VPS. Untuk HTTPS, ganti domain contoh, arahkan DNS ke VPS, dan izinkan TCP 80/443. Caddy mengelola sertifikat HTTPS. Installer menyiapkan Docker Engine, Compose v2, dan curl jika diperlukan serta menyimpan konfigurasi deployment di `/opt/zcloud`.
+
+### Perbarui instalasi yang sudah ada
 
 ```bash
-sudo bash install.sh --port 3000
-curl -fsS http://127.0.0.1:3000/healthz
+cd ~/zCloud
+git pull --ff-only
+sudo bash install.sh
 ```
 
-Gunakan folder deployment terpisah dengan `--dir` jika ingin menguji mode lokal di VPS yang sudah memiliki instalasi publik. Rerun perintah dengan opsi yang sama setelah memperbarui checkout untuk membangun ulang web dengan konfigurasi dan volume yang tersimpan.
+Installer memakai kembali pengaturan akses yang tersimpan dan memperbarui web. Untuk membuka instalasi HTTP lokal ke IP publik, jalankan `sudo bash install.sh --public-ip` dan buka port yang sudah dikonfigurasi di firewall. Gunakan `--dir` jika instalasi awal memakai folder khusus.
 
-## Jalankan dari source
-
-Dengan Node.js 24, jalankan `node server.mjs` lalu buka `http://localhost:3000`. Web dan endpoint `GET /healthz` dapat berjalan tanpa dependensi npm. Endpoint melaporkan status proses web dan uptime.
-
-Untuk memeriksa deployment HTTPS:
+Untuk memeriksa mode HTTP, jalankan `curl -fsS http://127.0.0.1:3000/healthz`. Untuk localhost atau IP publik, jalankan `sudo docker compose --project-directory /opt/zcloud ps` untuk melihat status container. Untuk mode HTTPS, jalankan dari `/opt/zcloud` dengan konfigurasi tambahan:
 
 ```bash
-cd /opt/zcloud
 sudo docker compose -f compose.yml -f compose.https.yml ps
 sudo docker compose -f compose.yml -f compose.https.yml logs --tail=80 proxy
 ```
 
-Untuk deployment HTTP, jalankan perintah Compose dengan `-f compose.yml` saja.
+### Node.js dan Termux
+
+Dengan Node.js 24, jalankan `node server.mjs` dari checkout lalu buka `http://127.0.0.1:3000`. Web berjalan langsung tanpa Docker dan dependensi npm. Di Termux, pasang Git dan Node.js dengan `pkg install git nodejs-lts`.
+
+## Paket awal
+
+| Paket | Harga | CPU | RAM |
+|---|---|---|---|
+| Play | Gratis selama 3 hari | 0,25 vCPU | 256 MiB |
+| Starter | Rp45.000/bulan | 0,5 vCPU | 512 MiB |
+| Medium | Rp89.000/bulan | 1 vCPU | 1 GiB |
+| High | Rp159.000/bulan | 2 vCPU | 2 GiB |
+
+Setiap paket dirancang untuk satu instance dan satu sesi WhatsApp. Katalog web menetapkan desain paket awal. Aktivasi trial dan paket berbayar menunggu integrasi akun dan billing.
 
 ## Sistem node dan paket
 

@@ -2,3 +2,8 @@
 !server.mjs
 !web/
 !web/index.html
+!web/account.html
+!web/style.css
+!web/hero.js
+!web/account.js
+!web/plans.mjs
