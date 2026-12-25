@@ -2,8 +2,12 @@ FROM node:24.13.0-alpine
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund && npm cache clean --force
+COPY bot/package.json bot/package-lock.json ./bot/
+RUN npm --prefix bot ci --omit=dev --ignore-scripts --no-audit --no-fund && npm cache clean --force
+COPY bot/ ./bot/
 COPY auth.mjs control.mjs whatsapp.mjs ./
 RUN chmod 0644 auth.mjs control.mjs whatsapp.mjs \
+    && chmod -R a+rX bot \
     && mkdir /state && touch /state/.keep && chown -R node:node /state && chmod 0700 /state
 USER node
 HEALTHCHECK --interval=15s --timeout=6s --start-period=10s CMD printf '%s' '{"action":"whatsapp-status"}' | node control.mjs

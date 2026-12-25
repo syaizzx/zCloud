@@ -10,3 +10,11 @@ node_modules/
 dist/
 *.tsbuildinfo
 next-env.d.ts
+
+# File lokal proyek bot dan sesi WhatsApp
+runtime/bot/**/.npmrc
+runtime/bot/**/creds.json
+runtime/bot/**/auth_info_baileys/
+runtime/bot/**/session/
+runtime/bot/**/sessions/
+runtime/bot/data/
