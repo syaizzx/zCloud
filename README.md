@@ -67,7 +67,7 @@ Checkout memeriksa kapasitas saat tautan dibuat. Setelah webhook diverifikasi ke
 
 ## Masukkan proyek bot
 
-Simpan kode fitur dan aset bot di [`runtime/bot/`](runtime/bot/). Entry point [`index.mjs`](runtime/bot/index.mjs) dipanggil oleh koneksi WhatsApp zCloud. Installer memasukkan folder ini ke image WhatsApp untuk instance baru. Lihat [cara menyambungkan proyek bot](runtime/bot/README.md) untuk format handler dan dependensi.
+Simpan kode fitur dan aset bot di folder root [`bot/`](bot/). Entry point [`index.mjs`](bot/index.mjs) dipanggil oleh koneksi WhatsApp zCloud. Installer memasukkan folder ini ke image WhatsApp untuk instance baru. Lihat [cara menyambungkan proyek bot](bot/README.md) untuk format handler dan dependensi.
 
 ## Paket awal
 

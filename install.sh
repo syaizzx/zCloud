@@ -171,7 +171,7 @@ if [[ "$source_dir" != "$install_dir" ]]; then
 fi
 
 cd -- "$source_dir"
-docker build --file runtime/Dockerfile.whatsapp --tag zcloud-whatsapp:local runtime
+docker build --file runtime/Dockerfile.whatsapp --tag zcloud-whatsapp:local .
 
 cd -- "$install_dir"
 unset ZCLOUD_SITE ZCLOUD_BIND ZCLOUD_HTTP_PORT ZCLOUD_AUTH_ORIGIN POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD
