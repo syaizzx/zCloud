@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useRouter } from 'next/navigation';
 import { KeyRound, Mail, Search, ShieldCheck } from 'lucide-react';
 import { AppShell } from '@/components/app-shell';
-import { OAuthEditor, SmtpEditor, type IntegrationChange, type ProviderStatus, type SmtpStatus } from '@/components/integration-controls';
+import { MidtransEditor, OAuthEditor, SmtpEditor, type IntegrationChange, type ProviderStatus, type SmtpStatus } from '@/components/integration-controls';
 import { StatusBadge } from '@/components/status-badge';
 import { panelRequest, type PanelUser } from '@/lib/instances';
 
@@ -23,6 +23,7 @@ interface AuthControls {
   hasMore: boolean;
   providers?: ProviderStatus[];
   smtp?: SmtpStatus;
+  midtrans?: { enabled: boolean; source: 'panel' | 'vps' | null; production: boolean };
   integrationsAvailable?: boolean;
   customers: Customer[];
 }
@@ -152,6 +153,14 @@ export default function AdminAccessPage() {
           </div>
         </section>
       </div>
+      {data.midtrans && <section className="zc-card p-5">
+        <h2 className="flex items-center gap-2 font-bold"><KeyRound size={18} className="zc-accent" /> Pembayaran Midtrans</h2>
+        <p className="mt-3"><StatusBadge label={data.midtrans.enabled ? (data.midtrans.production ? 'Production aktif' : 'Sandbox aktif') : 'Belum aktif'} tone={data.midtrans.enabled ? 'ok' : 'mute'} /></p>
+        <p className="zc-muted mt-2 text-sm">Pasang Server Key dan atur Payment Notification URL di dashboard Midtrans.</p>
+        <code className="zc-muted my-3 block break-all text-xs">{typeof window !== 'undefined' ? `${window.location.origin}/api/billing/webhooks/midtrans` : '/api/billing/webhooks/midtrans'}</code>
+        {data.integrationsAvailable && <MidtransEditor value={data.midtrans}
+          prepare={integration => ask({ action: 'integration', label: integration.label, description: integration.description, integration })} />}
+      </section>}
       {!!data.providers?.length && <section className="zc-card p-5">
         <h2 className="flex items-center gap-2 font-bold"><KeyRound size={18} className="zc-accent" /> Login dengan akun lain</h2>
         <p className="zc-muted mt-2 text-sm">Daftarkan URL callback di konsol provider, lalu simpan kredensialnya di sini. Login sosial memerlukan HTTPS.</p>

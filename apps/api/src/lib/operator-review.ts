@@ -22,7 +22,7 @@ export function registerOperatorReview(app: FastifyInstance, getSession: Session
         orderBy: [{ status: 'asc' }, { claimedAt: 'asc' }], take: 30,
         select: { id: true, status: true, provisioningIssue: true, user: { select: { name: true, email: true } } },
       }),
-      checkoutEnabled ? [] : prisma.invoice.findMany({
+      (await checkoutEnabled()) ? [] : prisma.invoice.findMany({
         where: { status: 'PENDING', dueAt: { gt: new Date() }, payments: { none: {} },
           order: { status: 'PENDING', type: { in: ['NEW', 'RENEWAL'] } }, user: { status: 'ACTIVE' } },
         orderBy: { dueAt: 'asc' }, take: 30,
@@ -39,7 +39,7 @@ export function registerOperatorReview(app: FastifyInstance, getSession: Session
         ...invoices.map(invoice => ({ ...invoice, status: 'PENDING' })),
         ...preparing.map(invoice => ({ ...invoice, status: 'APPROVED' })),
       ],
-      manualInvoicesEnabled: !checkoutEnabled,
+      manualInvoicesEnabled: !(await checkoutEnabled()),
     };
   });
 
@@ -53,7 +53,7 @@ export function registerOperatorReview(app: FastifyInstance, getSession: Session
         (decision !== 'approve' && decision !== 'reject') || !/^[a-z0-9]{1,64}$/.test(id)) {
       return reply.code(400).send({ error: 'Keputusan atau ID pengajuan tidak valid.' });
     }
-    if (resource === 'invoice' && checkoutEnabled) {
+    if (resource === 'invoice' && await checkoutEnabled()) {
       return reply.code(409).send({ error: 'Invoice ditangani oleh Midtrans saat pembayaran online aktif.' });
     }
 

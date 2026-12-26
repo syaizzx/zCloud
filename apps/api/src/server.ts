@@ -325,7 +325,7 @@ app.get('/api/billing/overview', async (request, reply) => {
   return reply.send({
     user: { ...session.user, trialClaim: trial ? { ...trial, status: statusAt(trial.status, trial.expiresAt) } : null },
     subscriptions: subscriptions.map(sub => ({ ...sub, status: statusAt(sub.status, sub.expiresAt) })),
-    checkoutEnabled,
+    checkoutEnabled: await checkoutEnabled(),
     invoices: invoices.map(inv => ({ ...inv, status: inv.status === 'PENDING' && inv.dueAt <= now ? 'EXPIRED' : inv.status })),
   });
 });
@@ -441,7 +441,7 @@ app.post<{ Params: { id: string } }>('/api/billing/invoices/:id/checkout', async
   if (!isSameOrigin(request)) return reply.code(403).send({ error: 'Permintaan lintas origin ditolak.' });
   const session = await getSession(request);
   if (!session) return reply.code(401).send({ error: 'Belum masuk.' });
-  if (!checkoutEnabled) return reply.code(503).send({ error: 'Pembayaran belum tersedia.' });
+  if (!(await checkoutEnabled())) return reply.code(503).send({ error: 'Pembayaran belum tersedia.' });
   if (!checkRateLimit(`checkout:${session.user.id}`, 12, 60_000)) {
     return reply.code(429).send({ error: 'Coba lagi dalam satu menit.' });
   }

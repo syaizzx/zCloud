@@ -42,6 +42,12 @@ Pilih **Atur** pada provider, masukkan client ID dan client secret, lalu konfirm
 
 Perubahan SMTP dan OAuth dari panel berlaku langsung. Setelan `.env` yang sudah ada tetap dapat dipakai melalui **Gunakan setelan VPS**. Kredensial yang disimpan lewat panel dienkripsi dan hanya ditulis dari formulir. Cadangkan `ZCLOUD_AUTH_ENCRYPTION_KEY` bersama database untuk memulihkan kredensial panel dan konfigurasi 2FA.
 
+## Pembayaran Midtrans
+
+Buka **Panel Admin → Pengguna & Akses → Pembayaran Midtrans**, pilih Sandbox atau Production, lalu masukkan Server Key dari dashboard Midtrans. Simpan dengan kata sandi admin dan kode authenticator. Atur Payment Notification URL di dashboard Midtrans sesuai alamat yang ditampilkan panel. Sandbox dipakai untuk pengujian dan Production untuk pembayaran nyata.
+
+Konfigurasi disimpan terenkripsi. Nilai dari VPS tetap tersedia melalui **Gunakan setelan VPS**. Transaksi Midtrans yang masih berstatus menunggu harus selesai sebelum konfigurasi diganti atau dinonaktifkan.
+
 ## Firewall dan penyimpanan
 
 Installer memasang pembatasan pada bridge bot zCloud. Bot tetap bisa menggunakan internet lewat IPv4, sementara akses menuju VPS, jaringan privat, dan alamat metadata diblokir. IPv6 dari bridge bot diblokir. Konfigurasi ini membutuhkan backend firewall Docker yang menyediakan chain `DOCKER-USER` pada iptables. Pada host systemd, aturan diterapkan kembali saat Docker mulai.
