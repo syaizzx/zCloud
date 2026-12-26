@@ -240,6 +240,26 @@ test('paid renewal preserves customer data; operator enrollment and access contr
     }
 
     const original = await fulfilled(await place());
+    const originalInvoice = await db.invoice.findFirstOrThrow({ where: { subscriptionId: original.id } });
+    const marker = await db.payment.create({ data: {
+      invoiceId: originalInvoice.id, provider: 'midtrans', externalId: 'fixture-pending',
+      amountIDR: 45000, status: 'PENDING',
+    } });
+    const probe = `
+      import assert from 'node:assert/strict';
+      import { prisma } from './packages/database/dist/index.js';
+      import { changeIntegration, readMidtrans, readIntegrationStatus } from './apps/api/dist/lib/integration-settings.js';
+      const save = () => prisma.$transaction(tx => changeIntegration(tx, 'midtrans', 'save', { production: false, serviceSecret: 'fixture-midtrans-key' }));
+      const blocked = await save();
+      assert.match(blocked.error, /menunggu/);
+      await prisma.payment.delete({ where: { id: process.env.ZC_TEST_PAYMENT_ID } });
+      assert.equal((await save()).mode, 'save');
+      assert.equal((await readMidtrans()).serverKey, 'fixture-midtrans-key');
+      assert.equal(JSON.stringify(await readIntegrationStatus()).includes('fixture-midtrans-key'), false);
+      await prisma.authIntegration.delete({ where: { id: 'midtrans' } });
+      await prisma.$disconnect();
+    `;
+    await run(process.execPath, ['--input-type=module', '-e', probe], { env: { ...env, ZC_TEST_PAYMENT_ID: marker.id } });
     const [item] = (await get('/api/instances', buyer)).instances;
     await db.resourceSample.create({ data: { series: `instance:${item.id}`, sampledAt: new Date(), cpuMilli: 123, memoryMiB: 80 } });
     assert.equal((await get(`/api/instances/${item.id}/metrics`, buyer)).usage[0].cpuMilli, 123);
@@ -294,7 +314,8 @@ test('paid renewal preserves customer data; operator enrollment and access contr
     assert.equal(renewedLogin.status, 200);
     const renewedCookie = renewedLogin.headers.get('set-cookie').split(';')[0];
     const target = await db.user.findUniqueOrThrow({ where: { email: buyerEmail } });
-    const revokeCode = codes.generate({ timestamp: Math.max(Date.now(), timestamp + 60_000) });
+    await until(() => Math.floor(Date.now() / 30_000) > Math.floor(timestamp / 30_000) + 1, 65_000);
+    const revokeCode = codes.generate();
     assert.equal((await post('/api/operator/auth/revoke-sessions', { customerId: target.id, password, code: revokeCode }, admin)).status, 200);
     assert.equal((await fetch(origin + '/api/auth/me', { headers: { cookie: renewedCookie } })).status, 401);
     await db.session.updateMany({ where: { userId: adminUser.id, operatorVerifiedAt: { not: null } }, data: { operatorVerifiedAt: new Date(0) } });

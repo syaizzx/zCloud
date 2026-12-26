@@ -4,7 +4,7 @@ import { type FormEvent, type ReactNode } from 'react';
 import { StatusBadge } from './status-badge';
 
 type Source = 'panel' | 'vps' | null;
-type IntegrationId = 'smtp' | 'google' | 'github' | 'discord';
+type IntegrationId = 'smtp' | 'google' | 'github' | 'discord' | 'midtrans';
 
 export interface SmtpStatus {
   enabled: boolean;
@@ -17,7 +17,7 @@ export interface SmtpStatus {
 }
 
 export interface ProviderStatus {
-  id: Exclude<IntegrationId, 'smtp'>;
+  id: 'google' | 'github' | 'discord';
   label: string;
   enabled: boolean;
   source: Source;
@@ -28,7 +28,7 @@ export interface ProviderStatus {
 export interface IntegrationChange {
   integrationId: IntegrationId;
   mode: 'save' | 'disable' | 'vps';
-  settings?: Record<string, string | number>;
+  settings?: Record<string, string | number | boolean>;
   label: string;
   description: string;
 }
@@ -41,7 +41,7 @@ function IntegrationEditor({ id, label, enabled, source, children, serialize, pr
   enabled: boolean;
   source: Source;
   children: ReactNode;
-  serialize: (data: FormData) => Record<string, string | number>;
+  serialize: (data: FormData) => Record<string, string | number | boolean>;
   prepare: (change: IntegrationChange) => void;
 }) {
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -62,7 +62,8 @@ function IntegrationEditor({ id, label, enabled, source, children, serialize, pr
         <button type="submit" className="zc-btn zc-btn-primary">Simpan &amp; aktifkan</button>
         {enabled && <button type="button" className="zc-btn" onClick={() => prepare({
           integrationId: id, mode: 'disable', label: `Nonaktifkan ${label}`,
-          description: id === 'smtp' ? 'Pengiriman email otomatis akan berhenti.' : 'Tombol login pelanggan untuk provider ini akan disembunyikan.',
+          description: id === 'smtp' ? 'Pengiriman email otomatis akan berhenti.'
+            : id === 'midtrans' ? 'Pembayaran baru melalui Midtrans akan dihentikan.' : 'Tombol login pelanggan untuk provider ini akan disembunyikan.',
         })}>Nonaktifkan</button>}
         {source === 'panel' && <button type="button" className="zc-btn" onClick={() => prepare({
           integrationId: id, mode: 'vps', label: `Gunakan setelan VPS untuk ${label}`,
@@ -127,4 +128,24 @@ export function OAuthEditor({ provider, available, prepare }: {
       </label>
     </IntegrationEditor>}
   </li>;
+}
+
+export function MidtransEditor({ value, prepare }: {
+  value: { enabled: boolean; source: Source; production: boolean };
+  prepare: (change: IntegrationChange) => void;
+}) {
+  return <IntegrationEditor id="midtrans" label="Midtrans" source={value.source} enabled={value.enabled} prepare={prepare}
+    serialize={data => ({ production: data.get('environment') === 'production', serviceSecret: String(data.get('serverKey')) })}>
+    <label className="grid gap-1 text-sm">Lingkungan
+      <select className={input} name="environment" defaultValue={value.production ? 'production' : 'sandbox'}>
+        <option value="sandbox">Sandbox · pengujian</option>
+        <option value="production">Production · pembayaran nyata</option>
+      </select>
+    </label>
+    <label className="grid gap-1 text-sm">Server Key
+      <input className={input} name="serverKey" type="password" autoComplete="new-password" maxLength={1024}
+        placeholder={value.source ? 'Kosongkan untuk mempertahankan key pada mode yang sama' : undefined} required={!value.source} />
+    </label>
+    <p className="zc-muted text-xs">Perubahan memerlukan kata sandi admin dan kode authenticator. Selesaikan transaksi Midtrans yang masih menunggu sebelum mengganti pengaturan.</p>
+  </IntegrationEditor>;
 }

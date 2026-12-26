@@ -39,7 +39,7 @@ export function registerOperatorAuth(app: FastifyInstance, getSession: OperatorL
     ]);
     return {
       registrationEnabled: policy.registrationEnabled, emailVerificationRequired, mailConfigured: settings.smtp.enabled,
-      smtp: settings.smtp, integrationsAvailable: settings.available, providers: providers(settings.oauth),
+      smtp: settings.smtp, midtrans: settings.midtrans, integrationsAvailable: settings.available, providers: providers(settings.oauth),
       customers: customers.slice(0, pageSize), hasMore: customers.length > pageSize,
     };
   });

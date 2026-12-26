@@ -2,11 +2,12 @@ import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:cr
 import { prisma, type Prisma } from '@zcloud/database';
 import { isAccountEmail, secureSession } from './auth.js';
 
-const ids = ['smtp', 'google', 'github', 'discord'] as const;
+const ids = ['smtp', 'google', 'github', 'discord', 'midtrans'] as const;
 type Integration = typeof ids[number];
-export type OAuthProviderId = Exclude<Integration, 'smtp'>;
+export type OAuthProviderId = 'google' | 'github' | 'discord';
 type Source = 'panel' | 'vps';
 type SmtpSettings = { host: string; port: number; tls: 'starttls' | 'smtps'; from: string; username: string; password: string };
+type MidtransSettings = { serverKey: string; production: boolean };
 type OAuthSettings = { clientId: string; clientSecret: string };
 type Stored = { enabled: boolean; ciphertext: string | null };
 type Reader = Pick<Prisma.TransactionClient, 'authIntegration'>;
@@ -16,7 +17,7 @@ const integrationKey = /^[a-f0-9]{64}$/i.test(rootKey)
   ? Buffer.from(hkdfSync('sha256', Buffer.from(rootKey, 'hex'), '', 'zcloud/auth/integration-settings/v1', 32)) : null;
 export const integrationSettingsAvailable = integrationKey !== null;
 
-function seal(id: Integration, settings: SmtpSettings | OAuthSettings) {
+function seal(id: Integration, settings: SmtpSettings | OAuthSettings | MidtransSettings) {
   if (!integrationKey) throw new Error('Kunci konfigurasi tidak tersedia.');
   const nonce = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', integrationKey, nonce);
@@ -81,11 +82,26 @@ export async function readOAuth(id: OAuthProviderId) {
   return current.enabled ? current.settings : null;
 }
 
+function midtransRecord(row: Stored | null | undefined) {
+  return resolve<MidtransSettings>('midtrans', row, () => {
+    const serverKey = process.env.ZCLOUD_MIDTRANS_SERVER_KEY?.trim();
+    return serverKey ? { serverKey, production: process.env.ZCLOUD_MIDTRANS_PRODUCTION === 'true' } : null;
+  });
+}
+
+export async function readMidtrans(reader: Reader = prisma) {
+  const current = midtransRecord(await reader.authIntegration.findUnique({ where: { id: 'midtrans' } }));
+  return secureSession && current.enabled ? current.settings : null;
+}
+
 export async function readIntegrationStatus() {
   const records = new Map((await prisma.authIntegration.findMany()).map(row => [row.id, row]));
   const mail = smtpRecord(records.get('smtp'));
   return {
     available: integrationSettingsAvailable,
+    midtrans: { source: midtransRecord(records.get('midtrans')).source,
+      enabled: secureSession && midtransRecord(records.get('midtrans')).enabled,
+      production: midtransRecord(records.get('midtrans')).settings?.production ?? false },
     smtp: {
       source: mail.source, enabled: mail.enabled, host: mail.settings?.host ?? '', port: mail.settings?.port ?? 587,
       tls: mail.settings?.tls ?? 'starttls', from: mail.settings?.from ?? '', hasCredentials: Boolean(mail.settings?.username && mail.settings.password),
@@ -133,6 +149,10 @@ export async function changeIntegration(tx: Prisma.TransactionClient, id: unknow
   const key = id as Integration;
   // Serialize changes to the same integration across operator sessions before retaining credentials.
   await tx.$queryRaw`SELECT pg_advisory_xact_lock(560081, ${ids.indexOf(key)}::int)::text`;
+  if (key === 'midtrans') {
+    const pending = await tx.payment.count({ where: { provider: 'midtrans', status: 'PENDING' } });
+    if (pending) return { error: 'Selesaikan semua transaksi Midtrans yang masih menunggu sebelum mengubah konfigurasi.' };
+  }
   if (mode === 'vps') {
     await tx.authIntegration.deleteMany({ where: { id: key } });
     return { id: key, mode };
@@ -145,9 +165,17 @@ export async function changeIntegration(tx: Prisma.TransactionClient, id: unknow
   const fields = input as Input;
   const row = await tx.authIntegration.findUnique({ where: { id: key } });
   try {
-    let settings: SmtpSettings | OAuthSettings;
+    let settings: SmtpSettings | OAuthSettings | MidtransSettings;
     if (key === 'smtp') settings = smtpSettings(fields, smtpRecord(row).settings);
-    else {
+    else if (key === 'midtrans') {
+      if (!secureSession) return { error: 'Aktifkan HTTPS sebelum mengatur Midtrans.' };
+      const current = midtransRecord(row).settings;
+      if (typeof fields.production !== 'boolean') return { error: 'Pilih mode Midtrans.' };
+      const serverKey = value(fields.serviceSecret ?? '', 1024, false) ||
+        (current?.production === fields.production ? current.serverKey : '');
+      if (!serverKey) return { error: 'Isi server key Midtrans untuk mode yang dipilih.' };
+      settings = { serverKey, production: fields.production };
+    } else {
       if (!secureSession) return { error: 'Aktifkan HTTPS sebelum mengatur OAuth.' };
       const current = oauthRecord(key, row).settings;
       const clientId = value(fields.clientId, 512);

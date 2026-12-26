@@ -3,13 +3,11 @@ import type { FastifyInstance } from 'fastify';
 import { prisma } from '@zcloud/database';
 import { agent } from './instances.js';
 
-const key = process.env.ZCLOUD_MIDTRANS_SERVER_KEY;
-const production = process.env.ZCLOUD_MIDTRANS_PRODUCTION === 'true';
-const checkoutHost = production ? 'app.midtrans.com' : 'app.sandbox.midtrans.com';
-const apiHost = production ? 'api.midtrans.com' : 'api.sandbox.midtrans.com';
-export const checkoutEnabled = Boolean(key);
+import { readMidtrans } from './integration-settings.js';
 
-async function midtrans(host: string, path: string, body?: object) {
+export async function checkoutEnabled() { return Boolean(await readMidtrans()); }
+
+async function midtrans(key: string, host: string, path: string, body?: object) {
   if (!key) throw new Error('Midtrans belum dikonfigurasi.');
   const response = await fetch(`https://${host}${path}`, {
     method: body ? 'POST' : 'GET',
@@ -23,8 +21,13 @@ async function midtrans(host: string, path: string, body?: object) {
 }
 
 export async function checkoutUrl(invoice: { id: string; number: string; amountIDR: number; status: string; dueAt: Date }) {
-  if (!checkoutEnabled || invoice.status !== 'PENDING' || invoice.dueAt <= new Date()) return null;
-  const existing = await prisma.payment.findUnique({
+  if (invoice.status !== 'PENDING' || invoice.dueAt <= new Date()) return null;
+  return prisma.$transaction(async tx => {
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock_shared(560081, 4)::text`;
+  const config = await readMidtrans(tx);
+  if (!config) return null;
+  const checkoutHost = config.production ? 'app.midtrans.com' : 'app.sandbox.midtrans.com';
+  const existing = await tx.payment.findUnique({
     where: { provider_externalId: { provider: 'midtrans', externalId: invoice.number } },
   });
   if (existing) return existing.status === 'PENDING' ? existing.checkoutUrl : null;
@@ -49,19 +52,20 @@ export async function checkoutUrl(invoice: { id: string; number: string; amountI
   }
 
   const origin = process.env.ZCLOUD_AUTH_ORIGIN;
-  const snap = await midtrans(checkoutHost, '/snap/v1/transactions', {
+  const snap = await midtrans(config.serverKey, checkoutHost, '/snap/v1/transactions', {
     transaction_details: { order_id: invoice.number, gross_amount: invoice.amountIDR },
     ...(origin?.startsWith('https://') ? { callbacks: { finish: new URL('/billing', origin).href } } : {}),
   });
   if (typeof snap.redirect_url !== 'string') throw new Error('URL checkout Midtrans kosong.');
   const url = new URL(snap.redirect_url);
   if (url.origin !== `https://${checkoutHost}`) throw new Error('URL checkout Midtrans tidak valid.');
-  const payment = await prisma.payment.upsert({
+  const payment = await tx.payment.upsert({
     where: { provider_externalId: { provider: 'midtrans', externalId: invoice.number } },
     update: {},
     create: { invoiceId: invoice.id, provider: 'midtrans', externalId: invoice.number, amountIDR: invoice.amountIDR, checkoutUrl: url.href },
   });
   return payment.status === 'PENDING' ? payment.checkoutUrl : null;
+  }, { timeout: 45000 });
 }
 
 function matchesAmount(value: unknown, expected: number) {
@@ -70,7 +74,10 @@ function matchesAmount(value: unknown, expected: number) {
 
 export function registerCheckout(app: FastifyInstance, wakeProvisioning: () => void) {
   app.post<{ Body: Record<string, unknown> }>('/api/billing/webhooks/midtrans', async (request, reply) => {
-    if (!key) return reply.code(404).send();
+    const config = await readMidtrans();
+    if (!config) return reply.code(404).send();
+    const key = config.serverKey;
+    const apiHost = config.production ? 'api.midtrans.com' : 'api.sandbox.midtrans.com';
     const { order_id, status_code, gross_amount, signature_key } = request.body ?? {};
     if (typeof order_id !== 'string' || !/^[A-Za-z0-9-]{1,50}$/.test(order_id) ||
         typeof status_code !== 'string' || !/^\d{3}$/.test(status_code) ||
@@ -88,7 +95,7 @@ export function registerCheckout(app: FastifyInstance, wakeProvisioning: () => v
     if (!matchesAmount(gross_amount, payment.amountIDR)) return reply.code(400).send();
     if (payment.status === 'SETTLED') return { ok: true };
 
-    const verified = await midtrans(apiHost, `/v2/${encodeURIComponent(order_id)}/status`);
+    const verified = await midtrans(key, apiHost, `/v2/${encodeURIComponent(order_id)}/status`);
     if (verified.order_id !== order_id || verified.currency !== 'IDR' ||
         !matchesAmount(verified.gross_amount, payment.amountIDR)) return reply.code(400).send();
     const paid = verified.transaction_status === 'settlement' ||
