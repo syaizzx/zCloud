@@ -83,7 +83,7 @@ Jalankan `pnpm test` untuk menguji lifecycle engine, backup SQLite dan pembaruan
 
 Pelanggan bisa memakai Google, GitHub, atau Discord setelah operator [mengonfigurasi provider OAuth](infra/security.md#login-google-github-dan-discord). Setiap provider bisa diaktifkan terpisah.
 
-Grafik instance dan admin menampilkan pengukuran CPU/RAM Docker satu jam terakhir. Agent mengambil sampel per menit dan menyimpannya selama tujuh hari. Grafik pembayaran di admin merangkum pembayaran berstatus lunas untuk tujuh hari terakhir dalam WIB.
+Panel admin menampilkan kapasitas fisik yang dilaporkan Docker, anggaran node untuk container, dan bagian anggaran yang sudah dialokasikan. Grafik instance dan admin menampilkan pengukuran CPU/RAM Docker satu jam terakhir. Agent mengambil sampel per menit dan menyimpannya selama tujuh hari. Grafik pembayaran di admin merangkum pembayaran berstatus lunas untuk tujuh hari terakhir dalam WIB.
 
 ## Keamanan
 
