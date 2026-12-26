@@ -78,3 +78,7 @@ Kirim tautan kepada pemilik akun melalui kanal privat. Tautan berlaku 30 menit d
 ## Pengujian
 
 Jalankan `pnpm test` untuk menguji lifecycle engine, backup SQLite dan pembaruan runtime. Uji API dengan PostgreSQL membutuhkan `ZCLOUD_TEST_DATABASE_URL` dan build API. GitHub Actions menjalankan pemeriksaan ini secara otomatis.
+
+## Keamanan
+
+Buka **Akun** untuk mengganti kata sandi atau memasang authenticator untuk operator. Installer memasang firewall khusus jaringan bot. Lihat [panduan keamanan VPS](infra/security.md) untuk verifikasi email, penerapan 2FA wajib, dan konfigurasi kuota disk.

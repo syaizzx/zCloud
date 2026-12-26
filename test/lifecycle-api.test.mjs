@@ -5,6 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createRequire } from 'node:module';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { test } from 'node:test';
@@ -12,6 +13,7 @@ import { test } from 'node:test';
 const run = promisify(execFile);
 const database = process.env.ZCLOUD_TEST_DATABASE_URL;
 const day = 86_400_000;
+const { TOTP, Secret } = createRequire(new URL('../apps/api/package.json', import.meta.url))('otpauth');
 
 async function until(check, timeout = 35_000) {
   const deadline = Date.now() + timeout;
@@ -65,7 +67,7 @@ test('paid renewal preserves instance identity and data after expiry; reset is s
   const origin = `http://127.0.0.1:${port}`;
   const env = {
     ...process.env, DATABASE_URL: url.href, ZCLOUD_AUTH_ORIGIN: origin, ZCLOUD_AGENT_SOCKET: socket,
-    ZCLOUD_MIDTRANS_SERVER_KEY: '', API_HOST: '127.0.0.1', API_PORT: String(port), ZCLOUD_EXPIRED_RETENTION_DAYS: '1',
+    ZCLOUD_MIDTRANS_SERVER_KEY: '', ZCLOUD_REQUIRE_VERIFIED_EMAIL: 'true', ZCLOUD_AUTH_ENCRYPTION_KEY: 'aa'.repeat(32), API_HOST: '127.0.0.1', API_PORT: String(port), ZCLOUD_EXPIRED_RETENTION_DAYS: '1',
   };
   const previousUrl = process.env.DATABASE_URL;
   let api;
@@ -92,9 +94,21 @@ test('paid renewal preserves instance identity and data after expiry; reset is s
     };
     const password = 'original-fixture-password';
     async function register(email) {
-      const response = await post('/api/auth/register', { email, name: 'Fixture User', password });
-      assert.equal(response.status, 201, await response.clone().text());
-      return response.headers.get('set-cookie').split(';')[0];
+      const create = () => post('/api/auth/register', { email, name: 'Fixture User', password });
+      const response = await create();
+      assert.equal(response.status, 202, await response.clone().text());
+      assert.equal(response.headers.get('set-cookie'), null);
+      const repeated = await create();
+      assert.equal(repeated.status, 202);
+      assert.deepEqual(await response.json(), await repeated.json());
+      assert.equal((await post('/api/auth/login', { email, password })).status, 403);
+      const { stdout } = await run(process.execPath, ['apps/api/dist/verify-email-link.js', email], { env });
+      const token = new URL(stdout.trim()).hash.slice(1);
+      assert.equal((await post('/api/auth/verify-email', { token, password })).status, 200);
+      assert.equal((await post('/api/auth/verify-email', { token, password })).status, 400);
+      const login = await post('/api/auth/login', { email, password });
+      assert.equal(login.status, 200, await login.clone().text());
+      return login.headers.get('set-cookie').split(';')[0];
     }
     const buyerEmail = 'buyer@example.test';
     const buyer = await register(buyerEmail);
@@ -150,6 +164,26 @@ test('paid renewal preserves instance identity and data after expiry; reset is s
     const purged = await post('/api/billing/orders', { plan: 'starter', subscriptionId: original.id }, buyer);
     assert.equal(purged.status, 409);
 
+    const prep = await post('/api/account/security/totp-prepare', { currentPassword: password }, admin);
+    assert.equal(prep.status, 200);
+    const { challenge, secret } = await prep.json();
+    const codes = new TOTP({ secret: Secret.fromBase32(secret), algorithm: 'SHA1', period: 30, digits: 6 });
+    const timestamp = Date.now();
+    const code = codes.generate({ timestamp });
+    const confirm = await post('/api/account/security/totp-confirm', { currentPassword: password, challenge, code }, admin);
+    assert.equal(confirm.status, 200);
+    assert.equal((await fetch(origin + '/api/operator/overview', { headers: { cookie: admin } })).status, 401);
+    const authAdmin = otp => post('/api/auth/login', { email: 'admin@example.test', password, otp });
+    assert.equal((await authAdmin()).status, 401);
+    assert.equal((await authAdmin(code)).status, 401);
+    const nextCode = codes.generate({ timestamp: timestamp + 30_000 });
+    assert.equal((await authAdmin(nextCode)).status, 200);
+    assert.equal((await authAdmin(nextCode)).status, 401);
+
+    const changedPassword = 'changed-fixture-password';
+    assert.equal((await post('/api/account/security/password', { currentPassword: password, newPassword: changedPassword }, buyer)).status, 200);
+    assert.equal((await fetch(origin + '/api/auth/me', { headers: { cookie: buyer } })).status, 401);
+    assert.equal((await post('/api/auth/login', { email: buyerEmail, password: changedPassword })).status, 200);
     const { stdout } = await run(process.execPath, ['apps/api/dist/reset-password-link.js', buyerEmail], { env });
     const token = new URL(stdout.trim()).hash.slice(1);
     assert.equal((await db.passwordReset.findUnique({ where: { tokenHash: token } })), null);

@@ -241,6 +241,9 @@ if ! grep -q '^POSTGRES_PASSWORD=.' "$config"; then
   pg_password=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
   printf 'POSTGRES_PASSWORD=%s\n' "$pg_password" >> "$config"
 fi
+if ! grep -q '^ZCLOUD_AUTH_ENCRYPTION_KEY=.' "$config"; then
+  printf 'ZCLOUD_AUTH_ENCRYPTION_KEY=%s\n' "$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')" >> "$config"
+fi
 printf 'ZCLOUD_SITE=%s\nZCLOUD_BIND=%s\nZCLOUD_HTTP_PORT=%s\nZCLOUD_AUTH_ORIGIN=%s\n'   "$site" "$bind" "$current_port" "$auth_origin" >> "$config"
 printf 'ZCLOUD_AGENT_DIR=%s\nZCLOUD_STATE_DIR=%s\nZCLOUD_DOCKER_SOCKET=%s\n' "$agent_dir" "$state_dir" "$docker_socket" >> "$config"
 if [[ -n "$midtrans_file" ]]; then
@@ -257,10 +260,14 @@ if [[ "$source_dir" != "$install_dir" ]]; then
   tar -C "$source_dir" --exclude=node_modules --exclude=.next --exclude=dist --exclude='.env*' -cf - apps packages engine |
     tar -C "$install_dir" -xf -
   install -D -m 0644 "$source_dir/infra/Caddyfile" "$install_dir/infra/Caddyfile"
+  install -D -m 0755 "$source_dir/infra/egress.sh" "$install_dir/infra/egress.sh"
 fi
 
 cd -- "$source_dir"
 docker build --file runtime/Dockerfile.whatsapp --tag zcloud-whatsapp:local .
+if grep -q '^ZCLOUD_XFS_STORAGE_DIR=.' "$env_file"; then
+  docker build --file engine/Dockerfile.quota --tag zcloud-quota:local engine
+fi
 
 cd -- "$install_dir"
 unset ZCLOUD_SITE ZCLOUD_BIND ZCLOUD_HTTP_PORT ZCLOUD_AUTH_ORIGIN POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD
@@ -276,7 +283,22 @@ else
 fi
 
 "${compose[@]}" build
+if grep -q '^ZCLOUD_XFS_STORAGE_DIR=.' "$env_file"; then
+  "${compose[@]}" run --rm --no-deps -T --entrypoint node agent engine/cli.mjs node check-storage
+fi
 "${compose[@]}" run --rm --no-deps --entrypoint node agent engine/cli.mjs node bootstrap
+firewall_scope=$("${compose[@]}" run --rm --no-deps -T --entrypoint node agent --disable-warning=ExperimentalWarning engine/cli.mjs node scope)
+bash "$install_dir/infra/egress.sh" "$firewall_scope"
+if [[ -d /run/systemd/system ]]; then
+  # Reapply after the Docker daemon reconstructs its chains.
+  install -d -o root -g root -m 0755 /etc/zcloud
+  install -o root -g root -m 0755 "$install_dir/infra/egress.sh" /etc/zcloud/egress.sh
+  firewall_service="zcloud-egress-$firewall_scope.service"
+  printf '[Unit]\nAfter=docker.service\nPartOf=docker.service\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/bin/bash /etc/zcloud/egress.sh %s\n[Install]\nWantedBy=docker.service\n' \
+    "$firewall_scope" > "/etc/systemd/system/$firewall_service"
+  systemctl daemon-reload
+  systemctl enable "$firewall_service" >/dev/null
+fi
 "${compose[@]}" up -d --wait --wait-timeout 90 postgres
 "${compose[@]}" run --rm --no-deps --entrypoint sh api -c 'pnpm db:migrate && pnpm db:seed'
 fresh_credentials=false

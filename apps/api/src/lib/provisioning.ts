@@ -41,11 +41,11 @@ function issueOf(error: unknown) {
   return 'runtime';
 }
 
-async function provisionInstance(id: string, plan: string, cpu: number, memory: number) {
+async function provisionInstance(id: string, plan: string, cpu: number, memory: number, storage: number) {
   const engineIdentity = createHash('sha256').update(id).digest('hex').slice(0, 32);
   const engineId = `order-${engineIdentity.slice(0, 26)}`;
   const instance = await agent<{ identity: string; observed: { status: string; health: string | null } }>(
-    'provision', { engineId, engineIdentity }, { plan, cpu, memory },
+    'provision', { engineId, engineIdentity }, { plan, cpu, memory, storage },
   );
   if (instance.identity !== engineIdentity) throw new ProvisioningIssue('runtime');
   if (instance.observed.status !== 'running' || instance.observed.health === 'unhealthy') throw new ProvisioningIssue('runtime');
@@ -180,7 +180,7 @@ export function startProvisioning(app: FastifyInstance) {
       const cpu = order.purchasedCpuMilli ?? order.plan.cpuMilli;
       const memory = order.purchasedMemoryMiB ?? order.plan.memoryMiB;
       try {
-        const instance = await provisionInstance(invoice.id, order.plan.slug, cpu, memory);
+        const instance = await provisionInstance(invoice.id, order.plan.slug, cpu, memory, order.plan.storageMiB);
         const startsAt = new Date();
         const expiresAt = new Date(startsAt.getTime() + (order.purchasedDurationDays ?? order.plan.durationDays) * day);
         await prisma.$transaction(async tx => {
@@ -226,7 +226,7 @@ export function startProvisioning(app: FastifyInstance) {
       if (!subscription) continue;
       const { plan } = subscription;
       try {
-        const instance = await provisionInstance(`trial:${trial.id}`, plan.slug, plan.cpuMilli, plan.memoryMiB);
+        const instance = await provisionInstance(`trial:${trial.id}`, plan.slug, plan.cpuMilli, plan.memoryMiB, plan.storageMiB);
         const startsAt = new Date();
         const expiresAt = new Date(startsAt.getTime() + plan.durationDays * day);
         await prisma.$transaction(async tx => {

@@ -19,7 +19,8 @@ function requestArgs(input) {
         typeof input.identity !== 'string' || !identityPattern.test(input.identity) ||
         typeof input.plan !== 'string' || !idPattern.test(input.plan) ||
         !Number.isSafeInteger(input.cpu) || input.cpu < 1 || input.cpu > 99_999_999 ||
-        !Number.isSafeInteger(input.memory) || input.memory < 16 || input.memory > 99_999_999) {
+        !Number.isSafeInteger(input.memory) || input.memory < 16 || input.memory > 99_999_999 ||
+        (input.storage !== undefined && (!Number.isSafeInteger(input.storage) || input.storage < 1 || input.storage > 99_999_999))) {
       throw new Error('invalid_request');
     }
     return ['instance', 'create', input.engineId, '--plan', input.plan, '--runtime', 'whatsapp'];
@@ -65,7 +66,7 @@ const server = createServer(async (request, response) => {
     const { stdout } = await run(process.execPath, ['--disable-warning=ExperimentalWarning', cli, ...args], {
       timeout: 28_000, maxBuffer: 256 * 1024,
       env: { ...process.env, ZCLOUD_INSTANCE_IDENTITY: input.identity ?? '', ZCLOUD_RAW_PAIRING: '1',
-        ZCLOUD_ORDER_CPU: String(input.cpu ?? ''), ZCLOUD_ORDER_MEMORY: String(input.memory ?? '') },
+        ZCLOUD_ORDER_CPU: String(input.cpu ?? ''), ZCLOUD_ORDER_MEMORY: String(input.memory ?? ''), ZCLOUD_ORDER_STORAGE: String(input.storage ?? 1024) },
     });
     if (input.action === 'logs') return send(200, { logs: stdout.trim() });
     send(200, JSON.parse(stdout));

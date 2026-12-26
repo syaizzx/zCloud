@@ -19,7 +19,7 @@ type Target = { engineId: string; engineIdentity: string };
 const socketPath = process.env.ZCLOUD_AGENT_SOCKET;
 const identityExists = /^[a-f0-9]{32}$/;
 
-export function agent<T>(action: string, target?: Target, options?: { method?: string; phone?: string; plan?: string; cpu?: number; memory?: number }): Promise<T> {
+export function agent<T>(action: string, target?: Target, options?: { method?: string; phone?: string; plan?: string; cpu?: number; memory?: number; storage?: number }): Promise<T> {
   if (!socketPath) return Promise.reject(new Error('Agent node belum dihubungkan.'));
   const body = JSON.stringify({ action, engineId: target?.engineId, identity: target?.engineIdentity, ...options });
   return new Promise((resolve, reject) => {

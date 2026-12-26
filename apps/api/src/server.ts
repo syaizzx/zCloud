@@ -1,3 +1,6 @@
+import { emailVerificationRequired, isAccountEmail, registerEmailVerification, sendVerification, verifyNotice, verifiedAccount } from './lib/email-verification.js';
+import { registerAccountSecurity } from './lib/account-security.js';
+import { consumeTotp, requireAdminTotp } from './lib/totp.js';
 import { registerPasswordReset } from './lib/password-reset.js';
 import { lockSubscription } from './lib/subscriptions.js';
 import { randomUUID } from 'node:crypto';
@@ -39,7 +42,7 @@ const fallbackPlans = [
   { slug: 'high', name: 'High', description: 'Untuk bot dengan beban lebih tinggi dan kebutuhan integrasi.', priceIDR: 159000, durationDays: 30, cpuMilli: 2000, memoryMiB: 2048, maxSessions: 1, isTrial: false, isFeatured: false },
 ];
 
-async function getSession(request: FastifyRequest) {
+async function getSession(request: FastifyRequest, accountSetup = false) {
   const rawToken = request.cookies[SESSION_COOKIE_NAME];
   if (!authEnabled || !rawToken) return null;
   const session = await prisma.session.findUnique({
@@ -53,6 +56,7 @@ async function getSession(request: FastifyRequest) {
           role: true,
           status: true,
           createdAt: true,
+          emailVerifiedAt: true, emailVerificationRequired: true, totpSecret: true,
           trialClaim: { select: { status: true, claimedAt: true, expiresAt: true } },
         },
       },
@@ -61,7 +65,10 @@ async function getSession(request: FastifyRequest) {
   if (!session || session.revokedAt || session.expiresAt <= new Date() || session.user.status !== 'ACTIVE') {
     return null;
   }
-  return session;
+  const { totpSecret, ...user } = session.user;
+  if (user.emailVerificationRequired && !user.emailVerifiedAt) return null;
+  if (requireAdminTotp && user.role === 'ADMIN' && !totpSecret && !accountSetup) return null;
+  return { ...session, user };
 }
 
 function setSessionCookie(reply: FastifyReply, rawToken: string) {
@@ -154,57 +161,36 @@ app.post<{ Body: { name?: string; email?: string; password?: string; plan?: stri
     if (name.length < 2 || name.length > 80) {
       return reply.code(400).send({ error: 'Nama lengkap harus antara 2 hingga 80 karakter.' });
     }
-    if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    if (!isAccountEmail(email)) {
       return reply.code(400).send({ error: 'Masukkan alamat email yang valid.' });
     }
     if (password.length < 8 || password.length > 128) {
       return reply.code(400).send({ error: 'Kata sandi minimal 8 karakter.' });
     }
 
-    const existing = await prisma.user.findUnique({ where: { email }, select: { id: true } });
-    if (existing) {
-      return reply.code(409).send({ error: 'Email sudah terdaftar. Silakan masuk.' });
-    }
-
     const passwordHash = await hashPassword(password);
-    const { raw, hash } = createSessionToken();
-    const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
-
-    const result = await prisma.$transaction(async tx => {
-      const user = await tx.user.create({
-        data: { name, email, passwordHash },
-        select: { id: true, name: true, email: true, role: true },
+    await prisma.$transaction(async tx => {
+      const [user] = await tx.user.createManyAndReturn({
+        data: { name, email, passwordHash, emailVerificationRequired },
+        skipDuplicates: true, select: { id: true },
       });
-      await tx.session.create({
-        data: {
-          userId: user.id,
-          tokenHash: hash,
-          expiresAt,
-          ipAddress: ip,
-          userAgent: String(request.headers['user-agent'] ?? '').slice(0, 250) || null,
-        },
-      });
-      let trialRequested = false;
+      if (!user) return;
       if (planSlug === 'play') {
         const playPlan = await tx.plan.findUnique({ where: { slug: 'play' } });
-        if (playPlan?.isActive && playPlan.isTrial) {
-          await requestTrial(tx, user.id, playPlan.id);
-          trialRequested = true;
-        }
+        if (playPlan?.isActive && playPlan.isTrial) await requestTrial(tx, user.id, playPlan.id);
       }
       await tx.auditLog.create({
         data: { actorId: user.id, action: 'auth.register', targetType: 'User', targetId: user.id },
       });
-      return { user, trialRequested };
     });
-
-    setSessionCookie(reply, raw);
-    const redirectTo = planSlug && planSlug !== 'play' ? `/billing?paket=${encodeURIComponent(planSlug)}` : '/dashboard';
-    return reply.code(201).send({ ...result, redirectTo });
+    if (emailVerificationRequired && checkRateLimit(`verification:${email}`, 3)) {
+      void sendVerification(email).catch(() => app.log.warn('Pengiriman verifikasi email gagal.'));
+    }
+    return reply.code(202).send({ ...verifyNotice, verificationRequired: emailVerificationRequired });
   },
 );
 
-app.post<{ Body: { email?: string; password?: string; next?: string } }>(
+app.post<{ Body: { email?: string; password?: string; next?: string; otp?: string } }>(
   '/api/auth/login',
   async (request, reply) => {
     if (!authEnabled) {
@@ -227,20 +213,27 @@ app.post<{ Body: { email?: string; password?: string; next?: string } }>(
 
     const user = await prisma.user.findUnique({
       where: { email },
-      select: { id: true, name: true, email: true, role: true, status: true, passwordHash: true },
+      select: { id: true, name: true, email: true, role: true, status: true, passwordHash: true, emailVerificationRequired: true, emailVerifiedAt: true, totpSecret: true },
     });
     const valid = user !== null && user.status === 'ACTIVE' && (await verifyPassword(password, user.passwordHash));
     if (!valid) {
       return reply.code(401).send({ error: 'Email atau kata sandi tidak cocok.' });
     }
 
+    if (user.emailVerificationRequired && !user.emailVerifiedAt) {
+      return reply.code(403).send({ error: 'Verifikasi email sebelum masuk.', code: 'EMAIL_REQUIRED' });
+    }
+    if (user.totpSecret && !request.body?.otp) {
+      return reply.code(401).send({ error: 'Masukkan kode dari aplikasi authenticator.', code: 'OTP_REQUIRED' });
+    }
     const { raw, hash } = createSessionToken();
     const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
     const loggedIn = await prisma.$transaction(async tx => {
-      const [current] = await tx.$queryRaw<{ passwordHash: string }[]>`
-        SELECT "passwordHash" FROM users WHERE id = ${user.id} AND status = 'ACTIVE' FOR UPDATE
+      const [current] = await tx.$queryRaw<{ passwordHash: string; totpSecret: string | null }[]>`
+        SELECT "passwordHash", "totpSecret" FROM users WHERE id = ${user.id} AND status = 'ACTIVE' FOR UPDATE
       `;
-      if (current?.passwordHash !== user.passwordHash) return false;
+      if (current?.passwordHash !== user.passwordHash || current.totpSecret !== user.totpSecret) return false;
+      if (!(await consumeTotp(tx, user, request.body?.otp))) return false;
       await tx.session.create({
         data: {
           userId: user.id, tokenHash: hash, expiresAt, ipAddress: ip,
@@ -250,12 +243,14 @@ app.post<{ Body: { email?: string; password?: string; next?: string } }>(
       await tx.auditLog.create({ data: { actorId: user.id, action: 'auth.login', targetType: 'User', targetId: user.id } });
       return true;
     });
-    if (!loggedIn) return reply.code(401).send({ error: 'Email atau kata sandi tidak cocok.' });
+    if (!loggedIn) return reply.code(401).send(user.totpSecret
+      ? { error: 'Kode authenticator salah atau sudah digunakan.', code: 'OTP_REQUIRED' }
+      : { error: 'Email atau kata sandi tidak cocok.' });
 
     setSessionCookie(reply, raw);
     return reply.send({
       user: { id: user.id, name: user.name, email: user.email, role: user.role },
-      redirectTo: nextPath,
+      redirectTo: requireAdminTotp && user.role === 'ADMIN' && !user.totpSecret ? '/akun' : nextPath,
     });
   },
 );
@@ -448,7 +443,7 @@ app.get('/api/operator/overview', async (request, reply) => {
   const [customers, activePlans, pendingTrials, pendingInvoices, refunds] = await Promise.all([
     prisma.user.count({ where: { role: 'CUSTOMER' } }),
     prisma.plan.count({ where: { isActive: true } }),
-    prisma.trialClaim.count({ where: { status: 'PENDING' } }),
+    prisma.trialClaim.count({ where: { status: 'PENDING', user: { OR: [...verifiedAccount.OR] } } }),
     prisma.invoice.count({ where: { status: 'PENDING', dueAt: { gt: new Date() } } }),
     prisma.refund.findMany({
       where: { status: 'PENDING' }, orderBy: { createdAt: 'asc' }, take: 20,
@@ -458,7 +453,9 @@ app.get('/api/operator/overview', async (request, reply) => {
   return { user: session.user, customers, activePlans, pendingTrials, pendingInvoices, refunds };
 });
 
+registerEmailVerification(app);
 registerPasswordReset(app);
+registerAccountSecurity(app, request => getSession(request, true));
 registerManagedInstances(app, getSession);
 const wakeProvisioning = startProvisioning(app);
 registerCheckout(app, wakeProvisioning);

@@ -2,7 +2,7 @@ import { createServer } from 'node:net';
 import { mkdirSync, rmSync } from 'node:fs';
 import { Browsers, DisconnectReason, makeWASocket } from '@itsukichan/baileys';
 import { authSession, removeAuth } from './auth.mjs';
-import { onMessage } from '../bot/index.mjs';
+const { onMessage } = await import('../bot/index.mjs');
 
 const controlPath = '/tmp/zcloud-control.sock';
 const dataDir = '/state/bot';

@@ -35,6 +35,7 @@ services:
       ZCLOUD_AGENT_SOCKET: /run/zcloud-agent/agent.sock
       ZCLOUD_AGENT_GROUP: "1000"
       ZCLOUD_STATE_DIR: /var/lib/zcloud-engine
+      ZCLOUD_XFS_STORAGE_DIR: "${ZCLOUD_XFS_STORAGE_DIR:-}"
     volumes:
       - "${ZCLOUD_AGENT_DIR:-./.agent}:/run/zcloud-agent"
       - "${ZCLOUD_STATE_DIR:-./.engine}:/var/lib/zcloud-engine"
@@ -64,6 +65,11 @@ services:
       API_PORT: "4000"
       API_HOST: "0.0.0.0"
       NODE_ENV: "${NODE_ENV:-production}"
+      ZCLOUD_AUTH_ENCRYPTION_KEY: "${ZCLOUD_AUTH_ENCRYPTION_KEY:-}"
+      ZCLOUD_REQUIRE_ADMIN_2FA: "${ZCLOUD_REQUIRE_ADMIN_2FA:-false}"
+      ZCLOUD_SMTP_URL: "${ZCLOUD_SMTP_URL:-}"
+      ZCLOUD_REQUIRE_VERIFIED_EMAIL: "${ZCLOUD_REQUIRE_VERIFIED_EMAIL:-false}"
+      ZCLOUD_MAIL_FROM: "${ZCLOUD_MAIL_FROM:-}"
       ZCLOUD_AUTH_ORIGIN: "${ZCLOUD_AUTH_ORIGIN:-}"
       ZCLOUD_MIDTRANS_SERVER_KEY: "${ZCLOUD_MIDTRANS_SERVER_KEY:-}"
       ZCLOUD_MIDTRANS_PRODUCTION: "${ZCLOUD_MIDTRANS_PRODUCTION:-false}"

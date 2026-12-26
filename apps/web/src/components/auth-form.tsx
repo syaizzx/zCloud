@@ -21,6 +21,9 @@ export function AuthForm({ mode }: AuthFormProps) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [otp, setOtp] = useState('');
+  const [otpRequired, setOtpRequired] = useState(false);
+  const [emailRequired, setEmailRequired] = useState(false);
   const [loading, setLoading] = useState(false);
   const [access, setAccess] = useState<'loading' | 'disabled' | 'ready' | 'error'>('loading');
 
@@ -47,23 +50,30 @@ export function AuthForm({ mode }: AuthFormProps) {
     try {
       const payload = isRegister
         ? { name: name.trim(), email: email.trim(), password, plan: selectedPlan?.slug ?? '' }
-        : { email: email.trim(), password, next: nextPath };
+        : { email: email.trim(), password, otp, next: nextPath };
 
       const response = await fetch(isRegister ? '/api/auth/register' : '/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const data = (await response.json().catch(() => ({}))) as { error?: string; redirectTo?: string };
+      const data = (await response.json().catch(() => ({}))) as { error?: string; code?: string; verificationRequired?: boolean; redirectTo?: string };
       if (!response.ok) {
+        setOtpRequired(data.code === 'OTP_REQUIRED');
+        setEmailRequired(data.code === 'EMAIL_REQUIRED');
         setMessage({ text: data.error ?? 'Gagal memproses permintaan.', isError: true });
         setLoading(false);
         return;
       }
-      setMessage({
-        text: isRegister ? 'Akun berhasil dibuat. Mengalihkan...' : 'Berhasil masuk. Mengalihkan...',
-        isError: false,
-      });
+      if (isRegister) {
+        setPassword('');
+        setLoading(false);
+        setMessage({ text: data.verificationRequired
+          ? 'Periksa email untuk tautan verifikasi. Jika belum menerima tautan, hubungi operator.'
+          : 'Lanjutkan ke halaman Masuk.', isError: false });
+        return;
+      }
+      setMessage({ text: 'Berhasil masuk. Mengalihkan…', isError: false });
       router.push(data.redirectTo ?? '/dashboard');
       router.refresh();
     } catch {
@@ -206,6 +216,12 @@ export function AuthForm({ mode }: AuthFormProps) {
               />
             </div>
 
+            {otpRequired && <label className="grid gap-1 text-sm">Kode authenticator
+              <input required inputMode="numeric" autoComplete="one-time-code" maxLength={6} pattern="[0-9]{6}"
+                value={otp} onChange={event => setOtp(event.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm" />
+            </label>}
+
             <button
               type="submit"
               disabled={loading}
@@ -215,6 +231,13 @@ export function AuthForm({ mode }: AuthFormProps) {
             </button>
 
             </fieldset>
+            {emailRequired && <button type="button" className="mt-3 text-sm font-semibold text-[#1948c8]" onClick={async () => {
+              try {
+                await fetch('/api/auth/resend-verification', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ email }) });
+                setMessage({ text: 'Periksa email atau hubungi operator untuk tautan verifikasi.', isError: false });
+              } catch { setMessage({ text: 'Layanan belum tersedia. Coba lagi nanti.', isError: true }); }
+            }}>Kirim ulang tautan verifikasi</button>}
 
             {message && (
               <p

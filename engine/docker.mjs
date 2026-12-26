@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 
 export const MIB = 1024 ** 2;
@@ -75,12 +76,42 @@ function assertOwned(kind, name, node, row) {
   return true;
 }
 
+export function configureDisk(action, volume, row) {
+  const root = process.env.ZCLOUD_XFS_STORAGE_DIR;
+  if (!root || !/^\/[-a-zA-Z0-9_.\/]+$/.test(root) || root.split('/').some(part => part === '..')) {
+    throw new Error('Direktori kuota XFS belum dikonfigurasi.');
+  }
+  docker(['run', '--rm', '--network', 'none', '--cap-drop', 'ALL',
+    '--cap-add', 'SYS_ADMIN', '--cap-add', 'CHOWN', '--cap-add', 'DAC_OVERRIDE', '--cap-add', 'FOWNER',
+    '--security-opt', 'no-new-privileges', '--mount', `type=bind,source=${root},target=/storage`,
+    'zcloud-quota:local', action, ...(row ? [volume, String(row.storage_project), String(row.storage_mib)] : [])]);
+  return root;
+}
+
+export function prepareSessionVolume(node, row) {
+  const resource = resources(node, row);
+  const exists = assertOwned('volume', resource.volume, node, row);
+  const volumeOptions = [];
+  if (row.storage_project) {
+    const root = configureDisk(exists ? 'verify' : 'create', resource.volume, row);
+    const device = `${root}/${resource.volume}`;
+    if (exists) {
+      const options = JSON.parse(docker(['volume', 'inspect', resource.volume, '--format', '{{json .Options}}']));
+      if (options?.device !== device) throw new Error('Volume instance tidak terpasang pada penyimpanan terkuota.');
+    }
+    volumeOptions.push('--opt', 'type=none', '--opt', 'o=bind', '--opt', `device=${device}`);
+  }
+  if (!exists) docker(['volume', 'create', ...resource.labels, ...volumeOptions, resource.volume]);
+  return resource.volume;
+}
+
 export function applyDesired(node, row, sessionKey, imageId) {
   const resource = resources(node, row);
   let id = containerId(resource);
   if (row.desired === 'deleting') {
     if (id) docker(['container', 'rm', '--force', id]);
     if (assertOwned('volume', resource.volume, node, row)) docker(['volume', 'rm', resource.volume]);
+    if (row.storage_project) configureDisk('delete', resource.volume, row);
     if (assertOwned('network', resource.network, node, row)) docker(['network', 'rm', resource.network]);
     return { status: 'deleted' };
   }
@@ -94,11 +125,10 @@ export function applyDesired(node, row, sessionKey, imageId) {
   if (!id && row.desired === 'running') {
     if (row.runtime === 'whatsapp' && !sessionKey) throw new Error('Kunci sesi instance tidak tersedia.');
     const image = imageId ?? docker(['image', 'inspect', runtimeImage(row.runtime), '--format', '{{.Id}}']);
-    if (!assertOwned('volume', resource.volume, node, row)) {
-      docker(['volume', 'create', ...resource.labels, resource.volume]);
-    }
+    prepareSessionVolume(node, row);
     if (!assertOwned('network', resource.network, node, row)) {
-      docker(['network', 'create', ...resource.labels, resource.network]);
+      const bridge = 'zcb' + createHash('sha256').update(resource.network).digest('hex').slice(0, 12);
+      docker(['network', 'create', '--ipv6=false', '--opt', `com.docker.network.bridge.name=${bridge}`, ...resource.labels, resource.network]);
     }
     const secretEnv = sessionKey ? { ...process.env, ZCLOUD_SESSION_KEY: sessionKey } : process.env;
     const envFlags = sessionKey ? ['--env', 'ZCLOUD_SESSION_KEY'] : [];
