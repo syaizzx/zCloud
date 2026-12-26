@@ -13,6 +13,7 @@ const actions = new Set(['status', 'stats', 'logs', 'start', 'stop', 'restart', 
 
 function requestArgs(input) {
   if (input.action === 'capacity') return ['node', 'status'];
+  if (input.action === 'metrics') return ['node', 'metrics'];
   if (input.action === 'list') return ['instance', 'list'];
   if (input.action === 'provision') {
     if (typeof input.engineId !== 'string' || !/^order-[a-f0-9]{26}$/.test(input.engineId) ||

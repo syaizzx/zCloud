@@ -20,6 +20,26 @@ sudo docker compose exec -T api node apps/api/dist/verify-email-link.js pelangga
 
 Penerima menetapkan kata sandinya sendiri ketika memakai tautan verifikasi. Akun lama dapat diverifikasi dengan tautan yang sama. Instalasi loopback bisa mewajibkan verifikasi untuk akun baru dengan `ZCLOUD_REQUIRE_VERIFIED_EMAIL=true`.
 
+## Login Google, GitHub, dan Discord
+
+Untuk mengaktifkan provider, buat aplikasi OAuth di konsol provider. Gunakan callback dari **Panel Admin → Pengguna & Akses → Login dengan akun lain**. Bentuk callback untuk tiap provider:
+
+| Provider | Callback |
+| --- | --- |
+| Google | `https://domain-anda/api/auth/callback/google` |
+| GitHub | `https://domain-anda/api/auth/callback/github` |
+| Discord | `https://domain-anda/api/auth/callback/discord` |
+
+Di `/opt/zcloud/.env`, isi **client ID** dan **client secret** sesuai pasangan variabel di bawah, kemudian jalankan ulang installer dengan domain HTTPS yang sama.
+
+| Provider | Client ID | Client secret |
+| --- | --- | --- |
+| Google | `ZCLOUD_OAUTH_GOOGLE_CLIENT_ID` | `ZCLOUD_OAUTH_GOOGLE_CLIENT_SECRET` |
+| GitHub | `ZCLOUD_OAUTH_GITHUB_CLIENT_ID` | `ZCLOUD_OAUTH_GITHUB_CLIENT_SECRET` |
+| Discord | `ZCLOUD_OAUTH_DISCORD_CLIENT_ID` | `ZCLOUD_OAUTH_DISCORD_CLIENT_SECRET` |
+
+Tombol hanya muncul untuk provider yang kedua kredensialnya terisi dan memakai domain HTTPS. Pendaftaran sosial mengikuti kebijakan pendaftaran di panel admin dan memerlukan email yang sudah diverifikasi oleh provider. Untuk akun lama, masuk dengan metode yang sudah ada, lalu tautkan provider dari **Akun → Koneksi akun** dalam 10 menit setelah login. Email provider harus sama. Login admin memakai kata sandi dan 2FA.
+
 ## Firewall dan penyimpanan
 
 Installer memasang pembatasan pada bridge bot zCloud. Bot tetap bisa menggunakan internet lewat IPv4, sementara akses menuju VPS, jaringan privat, dan alamat metadata diblokir. IPv6 dari bridge bot diblokir. Konfigurasi ini membutuhkan backend firewall Docker yang menyediakan chain `DOCKER-USER` pada iptables. Pada host systemd, aturan diterapkan kembali saat Docker mulai.

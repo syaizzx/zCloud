@@ -5,11 +5,12 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { allocation, atomic, getInstance, getNode, openStore, reserve, saveNode, savePlan, setDesired, setParked } from './store.mjs';
-import { applyDesired, configureDisk, containerId, docker, inspectContainer, physicalCapacity, prepareSessionVolume, requireNodeEngine, replaceRuntime, resources, runtimeImage } from './docker.mjs';
+import { applyDesired, collectUsage, configureDisk, containerId, docker, inspectContainer, physicalCapacity, prepareSessionVolume, requireNodeEngine, replaceRuntime, resources, runtimeImage } from './docker.mjs';
 
 const help = `zCloud node engine (akses operator Docker)
   node set ID --cpu-milli NUM --memory-mib NUM
   node status
+  node metrics
   node bootstrap
   node rebind --yes
   plan set ID --cpu-milli NUM --memory-mib NUM
@@ -208,6 +209,9 @@ async function main(argv) {
         cpu_milli: node.cpu_milli - allocated.cpu_milli,
         memory_mib: node.memory_mib - allocated.memory_mib,
       } });
+    }
+    if (group === 'node' && action === 'metrics' && !raw.length) {
+      return show(collectUsage(getNode(db), db.prepare("SELECT id, identity FROM instances WHERE desired != 'deleting'").all()));
     }
     if (group === 'plan' && action === 'set') {
       const options = args(raw, resourceOptions);

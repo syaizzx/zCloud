@@ -79,6 +79,12 @@ Kirim tautan kepada pemilik akun melalui kanal privat. Tautan berlaku 30 menit d
 
 Jalankan `pnpm test` untuk menguji lifecycle engine, backup SQLite dan pembaruan runtime. Uji API dengan PostgreSQL membutuhkan `ZCLOUD_TEST_DATABASE_URL` dan build API. GitHub Actions menjalankan pemeriksaan ini secara otomatis.
 
+## Login sosial dan grafik
+
+Pelanggan bisa memakai Google, GitHub, atau Discord setelah operator [mengonfigurasi provider OAuth](infra/security.md#login-google-github-dan-discord). Setiap provider bisa diaktifkan terpisah.
+
+Grafik instance dan admin menampilkan pengukuran CPU/RAM Docker satu jam terakhir. Agent mengambil sampel per menit dan menyimpannya selama tujuh hari. Grafik pembayaran di admin merangkum pembayaran berstatus lunas untuk tujuh hari terakhir dalam WIB.
+
 ## Keamanan
 
 Buka **Akun** untuk mengganti kata sandi. Operator mengelola pendaftaran dan sesi pelanggan melalui **Panel Admin → Pengguna & Akses**. Installer memasang firewall khusus jaringan bot. Lihat [panduan keamanan VPS](infra/security.md) untuk verifikasi email, penerapan 2FA wajib, dan konfigurasi kuota disk.

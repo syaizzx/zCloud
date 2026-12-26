@@ -42,6 +42,7 @@ test('paid renewal preserves customer data; operator enrollment and access contr
       response.writeHead(status, { 'content-type': 'application/json' });
       response.end(JSON.stringify(value));
     };
+    if (action === 'metrics') return send({ running: 1, samples: [{ identity: 'f'.repeat(32), cpuMilli: 250, memoryMiB: 216 }] });
     if (action === 'provision') {
       if (!instances.has(engineId)) instances.set(engineId, { identity, paired: false, data: '', parked: false });
       return send({ identity, observed: { status: 'running', health: 'healthy' } });
@@ -65,8 +66,13 @@ test('paid renewal preserves customer data; operator enrollment and access contr
   const { port } = portProbe.address();
   await new Promise(resolve => portProbe.close(resolve));
   const origin = `http://127.0.0.1:${port}`;
+  const publicOrigin = 'https://zcloud.example.test';
   const env = {
-    ...process.env, DATABASE_URL: url.href, ZCLOUD_AUTH_ORIGIN: origin, ZCLOUD_AGENT_SOCKET: socket,
+    ...process.env, DATABASE_URL: url.href, ZCLOUD_AUTH_ORIGIN: publicOrigin, ZCLOUD_AGENT_SOCKET: socket,
+    ZCLOUD_SMTP_URL: '', ZCLOUD_MAIL_FROM: '',
+    ZCLOUD_OAUTH_GOOGLE_CLIENT_ID: 'fixture-google', ZCLOUD_OAUTH_GOOGLE_CLIENT_SECRET: 'fixture',
+    ZCLOUD_OAUTH_GITHUB_CLIENT_ID: 'fixture-github', ZCLOUD_OAUTH_GITHUB_CLIENT_SECRET: 'fixture',
+    ZCLOUD_OAUTH_DISCORD_CLIENT_ID: 'fixture-discord', ZCLOUD_OAUTH_DISCORD_CLIENT_SECRET: 'fixture',
     ZCLOUD_MIDTRANS_SERVER_KEY: '', ZCLOUD_REQUIRE_VERIFIED_EMAIL: 'true', ZCLOUD_AUTH_ENCRYPTION_KEY: 'aa'.repeat(32), API_HOST: '127.0.0.1', API_PORT: String(port), ZCLOUD_EXPIRED_RETENTION_DAYS: '1',
   };
   const previousUrl = process.env.DATABASE_URL;
@@ -79,12 +85,12 @@ test('paid renewal preserves customer data; operator enrollment and access contr
     process.env.DATABASE_URL = url.href;
     const { PrismaClient } = await import('../packages/database/dist/index.js');
     db = new PrismaClient();
-    api = spawn(process.execPath, ['apps/api/dist/server.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    api = spawn(process.execPath, ['--import', './test/fixtures/oauth-provider.mjs', 'apps/api/dist/server.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     api.stdout.on('data', chunk => { output = (output + chunk).slice(-4000); });
     api.stderr.on('data', chunk => { output = (output + chunk).slice(-4000); });
     await until(async () => (await fetch(origin + '/healthz').catch(() => null))?.ok, 15_000);
     const post = (path, body, cookie) => fetch(origin + path, {
-      method: 'POST', headers: { origin, 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
+      method: 'POST', headers: { origin: publicOrigin, 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
       body: JSON.stringify(body),
     });
     const get = async (path, cookie) => {
@@ -113,6 +119,45 @@ test('paid renewal preserves customer data; operator enrollment and access contr
     const buyerEmail = 'buyer@example.test';
     const buyer = await register(buyerEmail);
     const stranger = await register('other@example.test');
+    const config = await get('/api/auth/config');
+    assert.deepEqual(config.providers.map(provider => provider.id), ['google', 'github', 'discord']);
+    assert.equal(JSON.stringify(config).includes('fixture-google'), false);
+
+    async function oauthStart(provider, intent, cookie) {
+      const response = await post(`/api/auth/oauth/${provider}/start`, { intent, plan: 'play' }, cookie);
+      assert.equal(response.status, 200, await response.clone().text());
+      const url = new URL((await response.json()).url);
+      assert.equal(url.searchParams.get('code_challenge_method'), 'S256');
+      const cookies = response.headers.get('set-cookie').split(';')[0] + (cookie ? `; ${cookie}` : '');
+      const code = provider === 'google' ? `${url.searchParams.get('nonce')}.fixture` : 'fixture';
+      const params = new URLSearchParams({ state: url.searchParams.get('state'), code });
+      return {
+        finish: (query = params) => fetch(`${origin}/api/auth/callback/${provider}?${query}`, {
+          redirect: 'manual', headers: { cookie: cookies },
+        }),
+        params,
+      };
+    }
+    const github = await oauthStart('github', 'register');
+    const incorrectState = new URLSearchParams(github.params);
+    incorrectState.set('state', 'x'.repeat(43));
+    assert.equal((await github.finish(incorrectState)).headers.get('location'), '/masuk?oauth=failed');
+    const registered = await github.finish();
+    assert.equal(registered.headers.get('location'), '/dashboard');
+    const social = await db.user.findUniqueOrThrow({ where: { email: 'social@example.test' }, include: { trialClaim: true } });
+    assert.equal(social.role, 'CUSTOMER');
+    assert.ok(social.emailVerifiedAt);
+    assert.equal(social.trialClaim.status, 'PENDING');
+    assert.equal((await github.finish()).headers.get('location'), '/masuk?oauth=failed');
+    const unverified = await oauthStart('discord', 'register');
+    assert.equal((await unverified.finish()).headers.get('location'), '/daftar?oauth=unverified');
+    const collision = await oauthStart('google', 'login');
+    assert.equal((await collision.finish()).headers.get('location'), '/masuk?oauth=link-required');
+    const link = await oauthStart('google', 'link', buyer);
+    assert.equal((await link.finish()).headers.get('location'), '/akun?oauth=linked');
+    const linkedLogin = await oauthStart('google', 'login');
+    assert.equal((await linkedLogin.finish()).headers.get('location'), '/dashboard');
+
     const formerCustomer = await register('admin@example.test');
     const adminUser = await db.user.update({ where: { email: 'admin@example.test' }, data: { role: 'ADMIN' } });
     assert.equal((await fetch(origin + '/api/operator/auth', { headers: { cookie: buyer } })).status, 403);
@@ -159,6 +204,13 @@ test('paid renewal preserves customer data; operator enrollment and access contr
     assert.equal((await get('/api/auth/config')).registrationEnabled, false);
     assert.equal((await post('/api/auth/register', { email: 'blocked@example.test', name: 'Blocked User', password })).status, 403);
     assert.equal((await post(registrationPath, { ...registrationChange, code: stepUp }, admin)).status, 403);
+    assert.equal((await post('/api/auth/oauth/github/start', { intent: 'register' })).status, 403);
+    assert.equal((await post('/api/auth/oauth/github/start', { intent: 'link' }, admin)).status, 403);
+    const existingSocial = await oauthStart('github', 'login');
+    assert.equal((await existingSocial.finish()).headers.get('location'), '/dashboard');
+    assert.equal((await fetch(origin + '/api/operator/metrics', { headers: { cookie: buyer } })).status, 403);
+    await until(async () => (await get('/api/operator/metrics', admin)).usage.length);
+
     assert.equal((await db.auditLog.count({ where: { actorId: adminUser.id, action: 'auth.registration_closed' } })), 1);
 
     async function place(subscriptionId) {
@@ -179,6 +231,9 @@ test('paid renewal preserves customer data; operator enrollment and access contr
 
     const original = await fulfilled(await place());
     const [item] = (await get('/api/instances', buyer)).instances;
+    await db.resourceSample.create({ data: { series: `instance:${item.id}`, sampledAt: new Date(), cpuMilli: 123, memoryMiB: 80 } });
+    assert.equal((await get(`/api/instances/${item.id}/metrics`, buyer)).usage[0].cpuMilli, 123);
+    assert.equal((await fetch(`${origin}/api/instances/${item.id}/metrics`, { headers: { cookie: stranger } })).status, 404);
     const machine = instances.get(item.engineId);
     machine.paired = true;
     machine.data = 'unique customer configuration';
@@ -193,6 +248,10 @@ test('paid renewal preserves customer data; operator enrollment and access contr
     assert.equal((await fetch(origin + '/api/instances/' + item.id, { headers: { cookie: buyer } })).status, 403);
 
     const reactivated = await fulfilled(await place(original.id));
+    const { revenue } = await get('/api/operator/metrics', admin);
+    assert.equal(revenue.length, 7);
+    assert.equal(revenue.reduce((total, point) => total + point.grossIDR, 0), 3 * 45000);
+
     assert.equal(reactivated.id, original.id);
     assert.equal(machine.parked, false);
     assert.equal(machine.paired, true);

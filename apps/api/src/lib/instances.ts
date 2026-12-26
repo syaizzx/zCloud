@@ -1,6 +1,7 @@
 import { request as httpRequest } from 'node:http';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { prisma } from '@zcloud/database';
+import { instanceSeries, nodeSeries, recentMetrics, recentRevenue, startMetrics } from './metrics.js';
 import { checkRateLimit, getClientIp, isSameOrigin } from './auth.js';
 
 type Viewer = { id: string; name: string; email: string; role: 'ADMIN' | 'CUSTOMER' };
@@ -58,6 +59,15 @@ const privateInstanceFields = { ...instanceFields, engineIdentity: true } as con
 type InstanceParams = { Params: { id: string } };
 
 export function registerManagedInstances(app: FastifyInstance, getSession: SessionLookup) {
+  startMetrics(app, () => agent('metrics'));
+
+  app.get('/api/operator/metrics', async (request, reply) => {
+    const session = await getSession(request);
+    if (session?.user.role !== 'ADMIN') return reply.code(session ? 403 : 401).send({ error: 'Akses operator diperlukan.' });
+    const [usage, revenue] = await Promise.all([recentMetrics(nodeSeries), recentRevenue()]);
+    return { usage, revenue };
+  });
+
   async function ownInstance(request: FastifyRequest<InstanceParams>) {
     const session = await getSession(request);
     if (!session) return { status: 401, error: 'Belum masuk.' } as const;
@@ -103,6 +113,12 @@ export function registerManagedInstances(app: FastifyInstance, getSession: Sessi
       usage: state?.usage ?? null,
       whatsapp: whatsapp ? { state: whatsapp.state, stage: whatsapp.stage, lastDisconnectCode: whatsapp.lastDisconnectCode } : null,
     };
+  });
+
+  app.get<InstanceParams>('/api/instances/:id/metrics', async (request, reply) => {
+    const session = await ownInstance(request);
+    if ('error' in session) return reply.code(session.status ?? 500).send({ error: session.error });
+    return { usage: await recentMetrics(instanceSeries(session.row.id)) };
   });
 
   app.get<InstanceParams>('/api/instances/:id/logs', async (request, reply) => {

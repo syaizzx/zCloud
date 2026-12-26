@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from 'react';
 import Link from 'next/link';
+import { OAuthButtons, oauthMessage, type OAuthProvider } from './oauth-buttons';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, Check } from 'lucide-react';
 import { STATIC_PLANS, formatCpu, formatIDR, formatRam } from '@/lib/format';
@@ -16,6 +17,8 @@ export function AuthForm({ mode }: AuthFormProps) {
   const searchParams = useSearchParams();
   const planSlug = (searchParams.get('paket') ?? '').toLowerCase();
   const selectedPlan = isRegister ? STATIC_PLANS.find(p => p.slug === planSlug) : undefined;
+  const oauthNotice = oauthMessage(searchParams.get('oauth'));
+  const [providers, setProviders] = useState<OAuthProvider[]>([]);
   const nextPath = searchParams.get('next') ?? '';
 
   const [name, setName] = useState('');
@@ -35,10 +38,13 @@ export function AuthForm({ mode }: AuthFormProps) {
     fetch('/api/auth/config', { cache: 'no-store' })
       .then(async response => {
         if (!response.ok) throw new Error('auth config');
-        return response.json() as Promise<{ enabled: boolean; origin: string; registrationEnabled?: boolean }>;
+        return response.json() as Promise<{ enabled: boolean; origin: string; registrationEnabled?: boolean; providers?: OAuthProvider[] }>;
       })
-      .then(config => setAccess(!config.enabled || config.origin !== window.location.origin ? 'disabled'
-        : isRegister && config.registrationEnabled === false ? 'closed' : 'ready'))
+      .then(config => {
+        setProviders(config.providers ?? []);
+        setAccess(!config.enabled || config.origin !== window.location.origin ? 'disabled'
+          : isRegister && config.registrationEnabled === false ? 'closed' : 'ready');
+      })
       .catch(() => setAccess('error'));
   }, [isRegister]);
   const [message, setMessage] = useState<{ text: string; isError: boolean } | null>(null);
@@ -131,6 +137,11 @@ export function AuthForm({ mode }: AuthFormProps) {
                 : access === 'closed' ? 'Pendaftaran akun sedang ditutup.' : 'Akses akun tersedia melalui domain HTTPS atau instalasi lokal.'}
             </p>
           )}
+          {oauthNotice && <p role="status" className="mt-4 rounded-xl bg-blue-50 p-3 text-sm text-blue-800">{oauthNotice}</p>}
+          {access === 'ready' && providers.length > 0 && <div className="mt-5">
+            <OAuthButtons providers={providers} intent={isRegister ? 'register' : 'login'} plan={selectedPlan?.slug} />
+            <p className="mt-4 text-center text-xs text-slate-500">atau gunakan email</p>
+          </div>}
           <form method="post" onSubmit={onSubmit} className="mt-6">
             <fieldset disabled={access !== 'ready' || loading} className="space-y-4 disabled:opacity-60">
             {isRegister && (

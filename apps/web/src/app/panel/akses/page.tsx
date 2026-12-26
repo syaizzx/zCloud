@@ -20,6 +20,7 @@ interface AuthControls {
   emailVerificationRequired: boolean;
   mailConfigured: boolean;
   hasMore: boolean;
+  providers?: Array<{ id: string; label: string; enabled: boolean; callback: string | null }>;
   customers: Customer[];
 }
 type Change = {
@@ -136,6 +137,17 @@ export default function AdminAccessPage() {
           {!data.mailConfigured && <p className="zc-muted mt-2 text-sm">Atur SMTP di konfigurasi VPS untuk mengirim tautan dari panel.</p>}
         </section>
       </div>
+      {!!data.providers?.length && <section className="zc-card p-5">
+        <h2 className="flex items-center gap-2 font-bold"><KeyRound size={18} className="zc-accent" /> Login dengan akun lain</h2>
+        <p className="zc-muted mt-2 text-sm">Tombol ditampilkan setelah client ID dan client secret dipasang di VPS dengan HTTPS.</p>
+        <ul className="mt-3 divide-y divide-[var(--zc-line)]">
+          {data.providers.map(provider => <li key={provider.id} className="flex flex-wrap items-start justify-between gap-2 py-3">
+            <div className="min-w-0"><strong className="text-sm">{provider.label}</strong>
+              {provider.callback && <code className="zc-muted block break-all text-xs">{provider.callback}</code>}</div>
+            <StatusBadge label={provider.enabled ? 'Aktif' : 'Belum dikonfigurasi'} tone={provider.enabled ? 'ok' : 'mute'} />
+          </li>)}
+        </ul>
+      </section>}
       <section className="zc-card p-5" aria-busy={loading}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="font-bold">Manajemen pengguna</h2>
