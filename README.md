@@ -26,6 +26,8 @@ Langkah ini dilakukan operator di folder repositori.
 
 Kode bot digunakan bersama. Konfigurasi, database lokal, dan sesi WhatsApp disimpan terpisah per instance. Gunakan `dataDir` saat kode bot membaca atau menulis database dan konfigurasi lokal.
 
+Untuk contoh proyek dengan banyak plugin, lihat [integrasi Ryzumi WA Bot V2](bot/README.md#contoh-integrasi-ryzumi-wa-bot-v2), termasuk menu interaktif dan welcome grup.
+
 ## Aktifkan bot dari web
 
 1. Pelanggan masuk ke **Billing & Paket**, lalu ajukan **Trial Play** atau pilih paket.
