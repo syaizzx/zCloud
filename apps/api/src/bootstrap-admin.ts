@@ -14,9 +14,10 @@ try {
     input.close();
   }
 
-  const [email, password] = lines;
+  const [enteredEmail, password] = lines;
+  const email = enteredEmail?.trim().toLowerCase();
   if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
-      !password || !/^[a-f0-9]{48}$/.test(password)) throw new Error('Kredensial awal operator tidak valid.');
+      !password || password.length < 12 || password.length > 128) throw new Error('Kredensial awal operator tidak valid.');
 
   const operator = await prisma.user.findFirst({ where: { role: 'ADMIN' }, select: { email: true, status: true, passwordHash: true } });
   if (operator) {
