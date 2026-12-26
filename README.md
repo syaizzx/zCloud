@@ -26,8 +26,6 @@ Langkah ini dilakukan operator di folder repositori.
 
 Kode bot digunakan bersama. Konfigurasi, database lokal, dan sesi WhatsApp disimpan terpisah per instance. Gunakan `dataDir` saat kode bot membaca atau menulis database dan konfigurasi lokal.
 
-Untuk contoh proyek dengan banyak plugin, lihat [integrasi Ryzumi WA Bot V2](bot/README.md#contoh-integrasi-ryzumi-wa-bot-v2), termasuk menu interaktif dan welcome grup.
-
 ## Aktifkan bot dari web
 
 1. Pelanggan masuk ke **Billing & Paket**, lalu ajukan **Trial Play** atau pilih paket.
@@ -41,7 +39,7 @@ Pelanggan buka **Instance Saya → pilih bot → WhatsApp**, lalu pilih salah sa
 - **Pindai QR**. Klik **Mulai pairing**, lalu pindai kode dari **Perangkat tertaut** di WhatsApp.
 - **Kode pairing**. Masukkan nomor WhatsApp dengan kode negara, misalnya `+628123456789`. Masukkan kode yang ditampilkan web melalui menu tautkan dengan nomor telepon di WhatsApp.
 
-Setelah status **Terhubung**, coba kirim pesan ke bot dari nomor lain. Jika masih memakai proyek contoh, kirim `faq`. Penggunaan CPU dan RAM, log, serta tombol Start, Stop, dan Restart tersedia di halaman instance.
+Setelah status **Terhubung**, uji salah satu fitur proyek dari nomor lain. Penggunaan CPU dan RAM, log, serta tombol Start, Stop, dan Restart tersedia di halaman instance.
 
 ## Perbarui zCloud
 
