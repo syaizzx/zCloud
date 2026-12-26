@@ -12,7 +12,9 @@
 	}
 
 	handle /api/* {
-		reverse_proxy api:4000
+		reverse_proxy api:4000 {
+			header_up X-ZCloud-Client-IP {remote_host}
+		}
 	}
 
 	handle /healthz {

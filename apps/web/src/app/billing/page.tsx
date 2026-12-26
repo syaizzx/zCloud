@@ -107,7 +107,7 @@ export default function BillingPage() {
   return (
     <AppShell userName={overview?.user?.name ?? 'Memuat...'} userEmail={overview?.user?.email ?? ''} operator={overview?.user?.role === 'ADMIN'}>
       <div className="mb-6">
-        <h1 className="text-2xl font-semibold tracking-tight">Billing &amp; Paket</h1>
+        <h1 className="zc-title">Billing &amp; Paket</h1>
         <p className="mt-0.5 text-sm text-slate-500">
           {overview?.checkoutEnabled
             ? 'Bayar paket bulanan untuk membuat instance otomatis, atau ajukan trial Play.'
@@ -130,7 +130,7 @@ export default function BillingPage() {
       )}
 
       {renewable.length > 0 && (
-        <section id="perpanjangan" className="mb-6 rounded-2xl border border-slate-200 bg-white p-5">
+        <section id="perpanjangan" className="mb-6 zc-card p-4 sm:p-5">
           <h2 className="font-semibold">Perpanjang langganan</h2>
           <ul className="mt-2 divide-y divide-slate-100">
             {renewable.map(sub => (
@@ -194,7 +194,7 @@ export default function BillingPage() {
         })}
       </section>
 
-      <section className="rounded-2xl border border-slate-200 bg-white p-5">
+      <section className="zc-card p-4 sm:p-5">
         <div className="mb-4">
           <h2 className="text-base font-semibold">Riwayat Invoice</h2>
           <p className="text-xs text-slate-500">
@@ -203,7 +203,7 @@ export default function BillingPage() {
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
+          <table className="zc-responsive-table w-full text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
                 <th className="py-2.5 pr-4 font-semibold">No. Invoice</th>
@@ -219,10 +219,10 @@ export default function BillingPage() {
               ) : (
                 invoices.map(inv => (
                   <tr key={inv.id} className="border-b border-slate-100 last:border-0">
-                    <td className="font-mono-code py-3 pr-4 text-xs">{inv.number}</td>
-                    <td className="py-3 pr-4">{inv.order?.plan?.name ?? 'Paket'}{inv.order?.type === 'RENEWAL' && ' · Perpanjangan'}</td>
-                    <td className="py-3 pr-4">{formatIDR(inv.amountIDR)}</td>
-                    <td className="py-3 pr-4">
+                    <td data-label="Nomor invoice" className="font-mono-code py-3 pr-4 text-xs">{inv.number}</td>
+                    <td data-label="Paket" className="py-3 pr-4">{inv.order?.plan?.name ?? 'Paket'}{inv.order?.type === 'RENEWAL' && ' · Perpanjangan'}</td>
+                    <td data-label="Nominal" className="py-3 pr-4">{formatIDR(inv.amountIDR)}</td>
+                    <td data-label="Status" className="py-3 pr-4">
                       <StatusBadge label={inv.status} />
                       {invoiceProgress(inv) && <p className="mt-1 text-xs text-slate-600">{invoiceProgress(inv)}</p>}
                       {inv.subscription?.managedInstance && !inv.subscription.managedInstance.purgedAt && (
@@ -233,7 +233,7 @@ export default function BillingPage() {
                           className="mt-1 block text-xs font-semibold text-[#1948c8] disabled:opacity-50">Bayar invoice</button>
                       )}
                     </td>
-                    <td className="py-3">{formatDate(inv.dueAt)}</td>
+                    <td data-label="Jatuh tempo" className="py-3">{formatDate(inv.dueAt)}</td>
                   </tr>
                 ))
               )}

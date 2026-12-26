@@ -1,6 +1,7 @@
 import { emailVerificationRequired, isAccountEmail, registerEmailVerification, sendVerification, verifyNotice, verifiedAccount } from './lib/email-verification.js';
 import { registerAccountSecurity } from './lib/account-security.js';
-import { consumeTotp, requireAdminTotp } from './lib/totp.js';
+import { consumeTotp, ENROLLMENT_TTL_MS, OPERATOR_SESSION_MS, totpEnabled } from './lib/totp.js';
+import { readAuthPolicy, registerOperatorAuth } from './lib/operator-auth.js';
 import { registerPasswordReset } from './lib/password-reset.js';
 import { lockSubscription } from './lib/subscriptions.js';
 import { randomUUID } from 'node:crypto';
@@ -13,7 +14,6 @@ import { startProvisioning } from './lib/provisioning.js';
 import { registerOperatorReview } from './lib/operator-review.js';
 import {
   SESSION_COOKIE_NAME,
-  SESSION_TTL_DAYS,
   SESSION_TTL_MS,
   checkRateLimit,
   createSessionToken,
@@ -67,17 +67,21 @@ async function getSession(request: FastifyRequest, accountSetup = false) {
   }
   const { totpSecret, ...user } = session.user;
   if (user.emailVerificationRequired && !user.emailVerifiedAt) return null;
-  if (requireAdminTotp && user.role === 'ADMIN' && !totpSecret && !accountSetup) return null;
+  if (user.role === 'ADMIN') {
+    if (!totpEnabled || (totpSecret
+      ? !session.operatorVerifiedAt || Date.now() - session.operatorVerifiedAt.getTime() >= OPERATOR_SESSION_MS
+      : !accountSetup || !session.operatorEnrollment || session.createdAt.getTime() <= Date.now() - ENROLLMENT_TTL_MS)) return null;
+  }
   return { ...session, user };
 }
 
-function setSessionCookie(reply: FastifyReply, rawToken: string) {
+function setSessionCookie(reply: FastifyReply, rawToken: string, ttl: number) {
   reply.setCookie(SESSION_COOKIE_NAME, rawToken, {
     path: '/',
     httpOnly: true,
     sameSite: 'lax',
     secure: secureSession,
-    maxAge: SESSION_TTL_DAYS * 86400,
+    maxAge: ttl / 1000,
   });
 }
 
@@ -93,7 +97,8 @@ app.get('/healthz', async (_request, reply) => {
   return { status: 'ok', service: 'zcloud-api', uptimeSeconds: Math.floor(process.uptime()) };
 });
 
-app.get('/api/auth/config', async () => ({ enabled: authEnabled, origin: authOrigin }));
+app.get('/api/auth/config', async () => ({ enabled: authEnabled, origin: authOrigin,
+  registrationEnabled: authEnabled && (await readAuthPolicy()).registrationEnabled }));
 
 app.setErrorHandler((error, request, reply) => {
   if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
@@ -164,17 +169,21 @@ app.post<{ Body: { name?: string; email?: string; password?: string; plan?: stri
     if (!isAccountEmail(email)) {
       return reply.code(400).send({ error: 'Masukkan alamat email yang valid.' });
     }
-    if (password.length < 8 || password.length > 128) {
-      return reply.code(400).send({ error: 'Kata sandi minimal 8 karakter.' });
+    if (password.length < 12 || password.length > 128) {
+      return reply.code(400).send({ error: 'Gunakan kata sandi dengan 12–128 karakter.' });
     }
 
     const passwordHash = await hashPassword(password);
-    await prisma.$transaction(async tx => {
+    const registrationOpen = await prisma.$transaction(async tx => {
+      const [policy] = await tx.$queryRaw<{ registrationEnabled: boolean }[]>`
+        SELECT "registrationEnabled" FROM auth_policy WHERE id = 1 FOR SHARE
+      `;
+      if (!policy?.registrationEnabled) return false;
       const [user] = await tx.user.createManyAndReturn({
         data: { name, email, passwordHash, emailVerificationRequired },
         skipDuplicates: true, select: { id: true },
       });
-      if (!user) return;
+      if (!user) return true;
       if (planSlug === 'play') {
         const playPlan = await tx.plan.findUnique({ where: { slug: 'play' } });
         if (playPlan?.isActive && playPlan.isTrial) await requestTrial(tx, user.id, playPlan.id);
@@ -182,7 +191,9 @@ app.post<{ Body: { name?: string; email?: string; password?: string; plan?: stri
       await tx.auditLog.create({
         data: { actorId: user.id, action: 'auth.register', targetType: 'User', targetId: user.id },
       });
+      return true;
     });
+    if (!registrationOpen) return reply.code(403).send({ error: 'Pendaftaran akun sedang ditutup.' });
     if (emailVerificationRequired && checkRateLimit(`verification:${email}`, 3)) {
       void sendVerification(email).catch(() => app.log.warn('Pengiriman verifikasi email gagal.'));
     }
@@ -223,20 +234,29 @@ app.post<{ Body: { email?: string; password?: string; next?: string; otp?: strin
     if (user.emailVerificationRequired && !user.emailVerifiedAt) {
       return reply.code(403).send({ error: 'Verifikasi email sebelum masuk.', code: 'EMAIL_REQUIRED' });
     }
+    const operator = user.role === 'ADMIN';
+    if (operator && !totpEnabled) return reply.code(503).send({ error: 'Keamanan operator belum dikonfigurasi di server.' });
     if (user.totpSecret && !request.body?.otp) {
       return reply.code(401).send({ error: 'Masukkan kode dari aplikasi authenticator.', code: 'OTP_REQUIRED' });
     }
+    if (user.totpSecret && !checkRateLimit(`login-otp:${user.id}`, 6, 5 * 60_000)) {
+      return reply.code(429).send({ error: 'Terlalu banyak percobaan kode authenticator.' });
+    }
     const { raw, hash } = createSessionToken();
-    const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
+    const verifiedAt = new Date();
+    const ttl = operator ? (user.totpSecret ? OPERATOR_SESSION_MS : ENROLLMENT_TTL_MS) : SESSION_TTL_MS;
+    const expiresAt = new Date(verifiedAt.getTime() + ttl);
     const loggedIn = await prisma.$transaction(async tx => {
-      const [current] = await tx.$queryRaw<{ passwordHash: string; totpSecret: string | null }[]>`
-        SELECT "passwordHash", "totpSecret" FROM users WHERE id = ${user.id} AND status = 'ACTIVE' FOR UPDATE
+      const [current] = await tx.$queryRaw<{ passwordHash: string; totpSecret: string | null; role: string }[]>`
+        SELECT "passwordHash", "totpSecret", role FROM users WHERE id = ${user.id} AND status = 'ACTIVE' FOR UPDATE
       `;
-      if (current?.passwordHash !== user.passwordHash || current.totpSecret !== user.totpSecret) return false;
+      if (current?.passwordHash !== user.passwordHash || current.totpSecret !== user.totpSecret || current.role !== user.role) return false;
       if (!(await consumeTotp(tx, user, request.body?.otp))) return false;
       await tx.session.create({
         data: {
           userId: user.id, tokenHash: hash, expiresAt, ipAddress: ip,
+          operatorVerifiedAt: operator && user.totpSecret ? verifiedAt : null,
+          operatorEnrollment: operator && !user.totpSecret,
           userAgent: String(request.headers['user-agent'] ?? '').slice(0, 250) || null,
         },
       });
@@ -247,10 +267,10 @@ app.post<{ Body: { email?: string; password?: string; next?: string; otp?: strin
       ? { error: 'Kode authenticator salah atau sudah digunakan.', code: 'OTP_REQUIRED' }
       : { error: 'Email atau kata sandi tidak cocok.' });
 
-    setSessionCookie(reply, raw);
+    setSessionCookie(reply, raw, ttl);
     return reply.send({
       user: { id: user.id, name: user.name, email: user.email, role: user.role },
-      redirectTo: requireAdminTotp && user.role === 'ADMIN' && !user.totpSecret ? '/akun' : nextPath,
+      redirectTo: operator ? (user.totpSecret ? '/panel' : '/akun') : nextPath,
     });
   },
 );
@@ -456,6 +476,7 @@ app.get('/api/operator/overview', async (request, reply) => {
 registerEmailVerification(app);
 registerPasswordReset(app);
 registerAccountSecurity(app, request => getSession(request, true));
+registerOperatorAuth(app, getSession);
 registerManagedInstances(app, getSession);
 const wakeProvisioning = startProvisioning(app);
 registerCheckout(app, wakeProvisioning);

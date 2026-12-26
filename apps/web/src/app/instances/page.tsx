@@ -31,7 +31,7 @@ export default function InstancesPage() {
 
   return (
     <AppShell userName={data?.user.name ?? 'zCloud'} userEmail={data?.user.email ?? ''} operator={data?.user.role === 'ADMIN'}>
-      <h1 className="text-2xl font-semibold tracking-tight">Instance Saya</h1>
+      <h1 className="zc-title">Instance Saya</h1>
       <p className="mt-1 text-sm text-slate-600">Pilih bot untuk membuka konsol, cek resource, atau tautkan WhatsApp.</p>
       {error && <p role="alert" className="mt-5 rounded-xl bg-rose-50 p-4 text-rose-800">{error}</p>}
       {!data ? (!error && <p role="status" className="mt-5 text-slate-500">Memuat instance…</p>)

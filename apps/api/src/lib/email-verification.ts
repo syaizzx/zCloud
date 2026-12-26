@@ -18,6 +18,8 @@ const transport = smtp && from ? nodemailer.createTransport({
   auth: smtp.username ? { user: decodeURIComponent(smtp.username), pass: decodeURIComponent(smtp.password) } : undefined,
 }) : null;
 
+export const mailConfigured = transport !== null;
+
 export const verifyNotice = { message: 'Jika alamat dapat digunakan, lanjutkan sesuai petunjuk verifikasi atau masuk ke akun yang sudah ada.' };
 
 export function isAccountEmail(email: string) {
@@ -26,8 +28,8 @@ export function isAccountEmail(email: string) {
 
 export async function buildVerificationLink(email: string) {
   if (!authOrigin) return null;
-  const user = await prisma.user.findUnique({ where: { email }, select: { id: true, emailVerifiedAt: true, status: true } });
-  if (!user || user.emailVerifiedAt || user.status !== 'ACTIVE') return null;
+  const user = await prisma.user.findUnique({ where: { email }, select: { id: true, emailVerifiedAt: true, status: true, role: true } });
+  if (!user || user.role !== 'CUSTOMER' || user.emailVerifiedAt || user.status !== 'ACTIVE') return null;
   const { raw, hash } = createSessionToken();
   const expiresAt = new Date(Date.now() + 60 * 60_000);
   await prisma.emailVerification.upsert({
@@ -38,11 +40,17 @@ export async function buildVerificationLink(email: string) {
 }
 
 export async function sendVerification(email: string) {
-  if (!transport) return;
+  if (!transport) return false;
   const link = await buildVerificationLink(email);
-  if (!link) return;
-  await transport.sendMail({ from, to: { address: email, name: '' }, subject: 'Verifikasi email zCloud',
-    text: `Buka tautan ini untuk memverifikasi akun dan menetapkan kata sandi. Tautan berlaku satu jam.\n\n${link}` });
+  if (!link) return false;
+  return sendAccountEmail(email, 'Verifikasi email zCloud',
+    `Buka tautan ini untuk memverifikasi akun dan menetapkan kata sandi. Tautan berlaku satu jam.\n\n${link}`);
+}
+
+export async function sendAccountEmail(email: string, subject: string, text: string) {
+  if (!transport) return false;
+  await transport.sendMail({ from, to: { address: email, name: '' }, subject, text });
+  return true;
 }
 
 export function registerEmailVerification(app: FastifyInstance) {
@@ -72,7 +80,7 @@ export function registerEmailVerification(app: FastifyInstance) {
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${entry.userId} FOR UPDATE`;
       const now = new Date();
       const consumed = await tx.emailVerification.deleteMany({
-        where: { tokenHash, expiresAt: { gt: now }, user: { status: 'ACTIVE', emailVerifiedAt: null } },
+        where: { tokenHash, expiresAt: { gt: now }, user: { role: 'CUSTOMER', status: 'ACTIVE', emailVerifiedAt: null } },
       });
       if (!consumed.count) return false;
       await tx.user.update({ where: { id: entry.userId }, data: { emailVerifiedAt: now, passwordHash } });

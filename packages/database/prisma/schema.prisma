@@ -86,6 +86,8 @@ model User {
   emailVerificationRequired Boolean @default(false)
   totpSecret      String?
   totpLastStep    Int?
+  totpEnrollmentHash String?
+  totpEnrollmentExpiresAt DateTime?
   createdAt       DateTime   @default(now())
   updatedAt       DateTime   @updatedAt
 
@@ -113,11 +115,20 @@ model Session {
   revokedAt  DateTime?
   createdAt  DateTime  @default(now())
   lastSeenAt DateTime  @default(now())
+  operatorVerifiedAt DateTime?
+  operatorEnrollment Boolean @default(false)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, expiresAt])
   @@map("sessions")
+}
+
+model AuthPolicy {
+  id                   Int     @id
+  registrationEnabled  Boolean @default(true)
+
+  @@map("auth_policy")
 }
 
 model PasswordReset {

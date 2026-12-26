@@ -2,7 +2,8 @@
 
 import { useCallback, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
-import { Link2, Server } from 'lucide-react';
+import Link from 'next/link';
+import { Activity, ArrowUpRight, Link2, Server, ShieldCheck } from 'lucide-react';
 import { AppShell } from '@/components/app-shell';
 import { OperatorReviews, type ReviewQueue } from '@/components/operator-reviews';
 import { StatusBadge } from '@/components/status-badge';
@@ -21,6 +22,7 @@ interface Overview {
 
 interface Inventory {
   agentOnline: boolean;
+  node?: { name: string; cpuMilli: number; memoryMiB: number; allocatedCpuMilli: number; allocatedMemoryMiB: number; instances: number } | null;
   unassigned: { engineId: string; runtime: string; cpuMilli: number; memoryMiB: number }[];
   assigned: Array<Instance & { owner: { name: string; email: string }; desired: string | null }>;
 }
@@ -53,6 +55,9 @@ export default function OperatorPanel() {
     } catch (reason) {
       if (signal.aborted) return;
       const failure = reason as Error & { status?: number };
+      if (failure.status === 401 || failure.status === 403) {
+        setMetrics(undefined); setInventory(undefined); setReviews(undefined);
+      }
       if (failure.status === 401) router.replace('/masuk?next=/panel');
       else setLoadError(failure.message);
     }
@@ -90,28 +95,50 @@ export default function OperatorPanel() {
 
   return (
     <AppShell userName={metrics?.user.name ?? 'zCloud'} userEmail={metrics?.user.email ?? ''} operator={Boolean(metrics)}>
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div><h1 className="text-2xl font-semibold tracking-tight">Panel Operator</h1>
-          <p className="mt-1 text-sm text-slate-600">Tinjau pengajuan pelanggan dan kelola instance.</p></div>
-        {inventory && <StatusBadge label={inventory.agentOnline ? 'Agent terhubung' : 'Agent belum terhubung'} tone={inventory.agentOnline ? 'ok' : 'warn'} />}
-      </div>
+      <header className="zc-card zc-intro flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <p className="zc-accent mb-2 flex items-center gap-1.5 text-sm font-bold"><Activity size={16} /> Infrastruktur</p>
+          <h1 className="zc-title">Panel Admin</h1>
+          <p className="zc-muted mt-2 text-sm">Pantau kapasitas VPS, pengajuan, dan instance pelanggan.</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {inventory && <StatusBadge label={inventory.agentOnline ? 'Agent terhubung' : 'Agent belum terhubung'} tone={inventory.agentOnline ? 'ok' : 'warn'} />}
+          {metrics && <Link href="/panel/akses" className="zc-btn"><ShieldCheck size={16} /> Pengguna &amp; Akses <ArrowUpRight size={14} /></Link>}
+        </div>
+      </header>
       {(error || loadError) && <p role="alert" className="mt-4 rounded-xl bg-rose-50 p-3 text-sm text-rose-800">{error || loadError}</p>}
       {notice && <p role="status" className="mt-4 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
       {metrics ? <>
-        <dl className="my-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <dl className="my-6 grid grid-cols-2 gap-3 xl:grid-cols-4">
           {[
             ['Akun pelanggan', metrics.customers], ['Paket tersedia', metrics.activePlans],
             ['Permintaan trial', metrics.pendingTrials], ['Invoice menunggu', metrics.pendingInvoices],
           ].map(([label, value]) => (
-            <div key={label} className="rounded-2xl border border-slate-200 bg-white p-4">
+            <div key={label} className="zc-card p-3.5 sm:p-4">
               <dt className="text-sm text-slate-600">{label}</dt>
               <dd className="mt-1 text-2xl font-semibold tabular-nums">{value}</dd>
             </div>
           ))}
         </dl>
+        {inventory && <section className="zc-card mb-5 p-5">
+          <h2 className="flex items-center gap-2 font-extrabold"><Server size={18} className="zc-accent" /> Kapasitas node</h2>
+          {inventory.node ? <div className="mt-4 grid gap-4 md:grid-cols-3">
+            <div>
+              <h3 className="font-bold">{inventory.node.name}</h3>
+              <p className="zc-muted mt-1 text-sm">{inventory.node.instances} instance dialokasikan</p>
+            </div>
+            {[
+              { label: 'CPU', used: inventory.node.allocatedCpuMilli, total: inventory.node.cpuMilli, format: formatCpu },
+              { label: 'RAM', used: inventory.node.allocatedMemoryMiB, total: inventory.node.memoryMiB, format: formatRam },
+            ].map(({ label, used, total, format }) => <div key={label}>
+              <p className="flex flex-wrap justify-between gap-2 text-sm"><strong>{label}</strong><span className="zc-muted">{format(used)} / {format(total)}</span></p>
+              <progress className="mt-2 block h-2 w-full accent-[#245ce3]" aria-label={`Alokasi ${label}`} value={used} max={Math.max(1, total)} />
+            </div>)}
+          </div> : <p className="zc-muted mt-3 text-sm">Kapasitas node belum tersedia.</p>}
+        </section>}
         {reviews && <OperatorReviews queue={reviews} busy={busy} decide={decide} />}
         {metrics.refunds?.length > 0 && (
-          <section className="mb-4 rounded-2xl border border-slate-200 bg-white p-5">
+          <section className="mb-4 zc-card p-4 sm:p-5">
             <h2 className="font-semibold">Pengembalian dana menunggu operator</h2>
             <ul className="mt-3 space-y-1 text-sm">
               {metrics.refunds.map(item => (
@@ -121,7 +148,7 @@ export default function OperatorPanel() {
           </section>
         )}
         <div className="space-y-4">
-          <section className="rounded-2xl border border-slate-200 bg-white p-5">
+          <section className="zc-card p-4 sm:p-5">
             <div className="mb-4 flex items-center gap-2"><Server className="h-4 w-4 text-[#1948c8]" /><h2 className="font-semibold">Instance pelanggan</h2></div>
             {inventory?.assigned.length ? <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
@@ -136,7 +163,7 @@ export default function OperatorPanel() {
               </table>
             </div> : <p className="text-sm text-slate-500">Bot muncul otomatis setelah trial disetujui atau pembayaran dikonfirmasi.</p>}
           </section>
-          {!!inventory?.unassigned.length && <details className="rounded-2xl border border-slate-200 bg-white p-5">
+          {!!inventory?.unassigned.length && <details className="zc-card p-4 sm:p-5">
             <summary className="cursor-pointer text-sm font-semibold"><Link2 className="mr-2 inline h-4 w-4 text-[#1948c8]" />Tautkan instance lama</summary>
             <p className="my-3 text-sm text-slate-500">Khusus instance dari CLI. Instance WhatsApp harus berjalan dan belum memiliki sesi.</p>
             <form onSubmit={assign}>

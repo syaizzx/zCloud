@@ -14,7 +14,7 @@ sudo bash install.sh
 
 Di terminal, pilih **Domain publik** untuk akses HTTPS dan masukkan domain tanpa awalan `https://`. Untuk tes dari VPS, pilih **Lokal** dan buka `http://127.0.0.1:3000`. Mode **IPv4 publik** menyediakan landing page melalui HTTP.
 
-Masukkan email dan kata sandi operator saat diminta. Setelah instalasi selesai, masuk lewat web dengan akun itu dan buka **Panel Operator** di `/panel`. Instalasi ulang menggunakan akun dan konfigurasi yang sudah tersimpan. Kalau memasang dengan opsi `--non-interactive` pada VPS baru, installer menyimpan kredensial awal di `/opt/zcloud/admin.credentials`.
+Masukkan email dan kata sandi operator saat diminta. Setelah instalasi selesai, masuk lewat web dengan akun itu dan [aktifkan 2FA](infra/security.md#akun) sebelum membuka **Panel Admin** di `/panel`. Instalasi ulang menggunakan akun dan konfigurasi yang sudah tersimpan. Kalau memasang dengan opsi `--non-interactive` pada VPS baru, installer menyimpan kredensial awal di `/opt/zcloud/admin.credentials`.
 
 ## Pasang proyek bot
 
@@ -29,7 +29,7 @@ Kode bot digunakan bersama. Konfigurasi, database lokal, dan sesi WhatsApp disim
 ## Aktifkan bot dari web
 
 1. Pelanggan masuk ke **Billing & Paket**, lalu ajukan **Trial Play** atau pilih paket.
-2. Operator buka **Panel Operator → Pengajuan pelanggan**, lalu pilih **Terima trial**. Untuk invoice yang dibayar manual, pilih **Konfirmasi bayar** setelah dana diterima. Jika pembayaran online aktif, pembayaran terverifikasi langsung memulai proses pembuatan bot.
+2. Operator buka **Panel Admin → Pengajuan pelanggan**, lalu pilih **Terima trial**. Untuk invoice yang dibayar manual, pilih **Konfirmasi bayar** setelah dana diterima. Jika pembayaran online aktif, pembayaran terverifikasi langsung memulai proses pembuatan bot.
 3. Bot dibuat sesuai paket dan muncul otomatis di **Instance Saya** setelah siap. Jika statusnya **Menunggu kapasitas node**, sistem akan mencoba lagi setelah kuota tersedia. Instance yang berhenti masih memakai alokasi paketnya.
 
 Untuk memperpanjang paket berbayar, buka **Billing & Paket → Perpanjang langganan**, lalu pilih **Perpanjang bot ini**. Setelah pembayaran dikonfirmasi, masa aktif bertambah pada instance yang sama. Sesi WhatsApp, konfigurasi, dan database tetap digunakan.
@@ -81,4 +81,4 @@ Jalankan `pnpm test` untuk menguji lifecycle engine, backup SQLite dan pembaruan
 
 ## Keamanan
 
-Buka **Akun** untuk mengganti kata sandi atau memasang authenticator untuk operator. Installer memasang firewall khusus jaringan bot. Lihat [panduan keamanan VPS](infra/security.md) untuk verifikasi email, penerapan 2FA wajib, dan konfigurasi kuota disk.
+Buka **Akun** untuk mengganti kata sandi. Operator mengelola pendaftaran dan sesi pelanggan melalui **Panel Admin → Pengguna & Akses**. Installer memasang firewall khusus jaringan bot. Lihat [panduan keamanan VPS](infra/security.md) untuk verifikasi email, penerapan 2FA wajib, dan konfigurasi kuota disk.

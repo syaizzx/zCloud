@@ -9,6 +9,11 @@ type EngineInstance = {
   id: string; identity: string; runtime: string; desired: string;
   cpu_milli: number; memory_mib: number;
 };
+type Resources = { cpu_milli: number; memory_mib: number };
+type NodeCapacity = {
+  node: (Resources & { name: string }) | null;
+  allocated: Resources & { instances: number };
+};
 type EngineStatus = {
   observed: { status: string; health: string | null; configured_cpu_milli?: number; configured_memory_mib?: number };
   usage?: { CPUPerc?: string; MemUsage?: string; MemPerc?: string } | null;
@@ -144,21 +149,28 @@ export function registerManagedInstances(app: FastifyInstance, getSession: Sessi
   app.get('/api/operator/instances', async (request, reply) => {
     const session = await getSession(request);
     if (session?.user.role !== 'ADMIN') return reply.code(session ? 403 : 401).send({ error: 'Akses operator diperlukan.' });
-    const [assigned, node] = await Promise.all([
+    const [assigned, instances, capacity] = await Promise.all([
       prisma.managedInstance.findMany({
         where: { purgedAt: null },
         select: { ...privateInstanceFields, owner: { select: { name: true, email: true } } },
         orderBy: { createdAt: 'desc' },
       }),
       agent<EngineInstance[]>('list').catch(() => null),
+      agent<NodeCapacity>('capacity').catch(() => null),
     ]);
     return {
-      agentOnline: node !== null,
-      unassigned: (node ?? []).filter(row => !row.id.startsWith('order-') && row.desired !== 'deleting' && identityExists.test(row.identity) &&
+      agentOnline: instances !== null || capacity !== null,
+      node: capacity?.node ? {
+        name: capacity.node.name,
+        cpuMilli: capacity.node.cpu_milli, memoryMiB: capacity.node.memory_mib,
+        allocatedCpuMilli: capacity.allocated.cpu_milli, allocatedMemoryMiB: capacity.allocated.memory_mib,
+        instances: capacity.allocated.instances,
+      } : null,
+      unassigned: (instances ?? []).filter(row => !row.id.startsWith('order-') && row.desired !== 'deleting' && identityExists.test(row.identity) &&
         !assigned.some(item => item.engineIdentity === row.identity))
         .map(row => ({ engineId: row.id, runtime: row.runtime, cpuMilli: row.cpu_milli, memoryMiB: row.memory_mib })),
       assigned: assigned.map(({ engineIdentity, ...item }) => ({
-        ...item, desired: node?.find(row => row.identity === engineIdentity)?.desired ?? null,
+        ...item, desired: instances?.find(row => row.identity === engineIdentity)?.desired ?? null,
       })),
     };
   });
