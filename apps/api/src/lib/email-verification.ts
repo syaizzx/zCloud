@@ -1,30 +1,15 @@
 import type { FastifyInstance } from 'fastify';
+import { Resolver } from 'node:dns/promises';
+import { isIP } from 'node:net';
+import ipaddr from 'ipaddr.js';
 import nodemailer from 'nodemailer';
+import { readSmtp } from './integration-settings.js';
 import { prisma } from '@zcloud/database';
-import { authOrigin, checkRateLimit, createSessionToken, getClientIp, hashPassword, hashSessionToken, isSameOrigin } from './auth.js';
+import { authOrigin, checkRateLimit, createSessionToken, getClientIp, hashPassword, hashSessionToken, isSameOrigin, isAccountEmail } from './auth.js';
 
 export const emailVerificationRequired = authOrigin.startsWith('https://') || process.env.ZCLOUD_REQUIRE_VERIFIED_EMAIL === 'true';
 export const verifiedAccount = { OR: [{ emailVerificationRequired: false }, { emailVerifiedAt: { not: null } }] } as const;
-const smtp = process.env.ZCLOUD_SMTP_URL ? new URL(process.env.ZCLOUD_SMTP_URL) : null;
-const from = process.env.ZCLOUD_MAIL_FROM;
-if (smtp && !['smtp:', 'smtps:'].includes(smtp.protocol)) throw new Error('Gunakan smtp: atau smtps: untuk transport email.');
-const transport = smtp && from ? nodemailer.createTransport({
-  host: smtp.hostname,
-  port: smtp.port ? Number(smtp.port) : smtp.protocol === 'smtps:' ? 465 : 587,
-  secure: smtp.protocol === 'smtps:',
-  requireTLS: smtp.protocol === 'smtp:',
-  connectionTimeout: 8000, greetingTimeout: 8000, socketTimeout: 15000,
-  disableFileAccess: true, disableUrlAccess: true,
-  auth: smtp.username ? { user: decodeURIComponent(smtp.username), pass: decodeURIComponent(smtp.password) } : undefined,
-}) : null;
-
-export const mailConfigured = transport !== null;
-
 export const verifyNotice = { message: 'Jika alamat dapat digunakan, lanjutkan sesuai petunjuk verifikasi atau masuk ke akun yang sudah ada.' };
-
-export function isAccountEmail(email: string) {
-  return email.length <= 254 && !/[<>(),;:"\\\[\]]/.test(email) && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
-}
 
 export async function buildVerificationLink(email: string) {
   if (!authOrigin) return null;
@@ -39,18 +24,45 @@ export async function buildVerificationLink(email: string) {
   return new URL(`/verifikasi-email#${raw}`, authOrigin).href;
 }
 
+async function publicAddress(host: string) {
+  const resolver = new Resolver({ timeout: 2500, tries: 1 });
+  const results = await Promise.allSettled([resolver.resolve4(host), resolver.resolve6(host)]);
+  const addresses = results.flatMap(result => result.status === 'fulfilled' ? result.value : []);
+  if (!addresses.length || addresses.some(address => {
+    const ip = ipaddr.process(address);
+    return ip.range() !== 'unicast' || (ip.kind() === 'ipv6' && !(ip as ipaddr.IPv6).match(ipaddr.IPv6.parse('2000::'), 3));
+  })) throw new Error('Hostname SMTP harus mengarah ke alamat publik.');
+  return addresses[0]!;
+}
+
+type SmtpConnection = NonNullable<Awaited<ReturnType<typeof readSmtp>>>;
+
+async function dispatchMail(config: SmtpConnection, email: string, subject: string, text: string) {
+  // Connect to the vetted IP directly to avoid resolving it again. Verify TLS against the configured hostname.
+  const host = config.fromPanel ? await publicAddress(config.host) : config.host;
+  const transport = nodemailer.createTransport({
+    host, port: config.port, secure: config.tls === 'smtps', requireTLS: config.tls === 'starttls',
+    tls: isIP(config.host) ? { rejectUnauthorized: true } : { servername: config.host, rejectUnauthorized: true },
+    connectionTimeout: 8000, greetingTimeout: 8000, socketTimeout: 15000,
+    disableFileAccess: true, disableUrlAccess: true,
+    auth: config.username ? { user: config.username, pass: config.password } : undefined,
+  });
+  await transport.sendMail({ from: config.from, to: { address: email, name: '' }, subject, text });
+  return true;
+}
+
 export async function sendVerification(email: string) {
-  if (!transport) return false;
+  const config = await readSmtp();
+  if (!config) return false;
   const link = await buildVerificationLink(email);
   if (!link) return false;
-  return sendAccountEmail(email, 'Verifikasi email zCloud',
+  return dispatchMail(config, email, 'Verifikasi email zCloud',
     `Buka tautan ini untuk memverifikasi akun dan menetapkan kata sandi. Tautan berlaku satu jam.\n\n${link}`);
 }
 
 export async function sendAccountEmail(email: string, subject: string, text: string) {
-  if (!transport) return false;
-  await transport.sendMail({ from, to: { address: email, name: '' }, subject, text });
-  return true;
+  const config = await readSmtp();
+  return config ? dispatchMail(config, email, subject, text) : false;
 }
 
 export function registerEmailVerification(app: FastifyInstance) {

@@ -18,6 +18,7 @@ export function AuthForm({ mode }: AuthFormProps) {
   const planSlug = (searchParams.get('paket') ?? '').toLowerCase();
   const selectedPlan = isRegister ? STATIC_PLANS.find(p => p.slug === planSlug) : undefined;
   const oauthNotice = oauthMessage(searchParams.get('oauth'));
+  const activationDone = !isRegister && searchParams.get('aktivasi') === 'selesai';
   const [providers, setProviders] = useState<OAuthProvider[]>([]);
   const nextPath = searchParams.get('next') ?? '';
 
@@ -137,6 +138,7 @@ export function AuthForm({ mode }: AuthFormProps) {
                 : access === 'closed' ? 'Pendaftaran akun sedang ditutup.' : 'Akses akun tersedia melalui domain HTTPS atau instalasi lokal.'}
             </p>
           )}
+          {activationDone && <p role="status" className="mt-4 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">2FA aktif. Masuk kembali dengan kode authenticator berikutnya.</p>}
           {oauthNotice && <p role="status" className="mt-4 rounded-xl bg-blue-50 p-3 text-sm text-blue-800">{oauthNotice}</p>}
           {access === 'ready' && providers.length > 0 && <div className="mt-5">
             <OAuthButtons providers={providers} intent={isRegister ? 'register' : 'login'} plan={selectedPlan?.slug} />

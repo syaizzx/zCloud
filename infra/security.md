@@ -2,27 +2,35 @@
 
 ## Akun
 
-Operator wajib memakai 2FA untuk membuka panel admin. Masuk dengan akun operator, lalu buka halaman aktivasi yang ditampilkan. Dari folder deployment, buat token aktivasi sekali pakai untuk email operator.
+### Aktivasi 2FA operator
 
-```bash
-sudo docker compose exec -T api node apps/api/dist/admin-enrollment.js admin@contoh.com
-```
+1. Masuk melalui halaman **Masuk** dengan email dan kata sandi operator. zCloud mengarahkan akun yang baru dibuat ke **Aktivasi 2FA Operator** di `/aktivasi-operator`.
+2. Dari terminal VPS di folder deployment, jalankan perintah berikut dengan email operator Anda.
 
-Masukkan token di web, pindai QR dengan authenticator, lalu konfirmasi dengan kode enam digit. Token berlaku 15 menit. Setelah aktivasi, masuk ulang dengan kode berikutnya. Pembaruan membatalkan akses operator dari sesi yang dibuat sebelum versi ini. Sesi operator baru berlaku satu jam. Cadangkan kunci `ZCLOUD_AUTH_ENCRYPTION_KEY` bersama database untuk memulihkan konfigurasi 2FA.
+   ```bash
+   sudo docker compose exec -T api node apps/api/dist/admin-enrollment.js admin@contoh.com
+   ```
 
-Di **Panel Admin → Pengguna & Akses**, operator dapat membuka atau menutup pendaftaran, mencari pelanggan, mencabut sesi, dan mengirim tautan verifikasi atau reset melalui SMTP. Perubahan ini memerlukan kata sandi dan kode authenticator terbaru. Kredensial SMTP tetap di konfigurasi VPS.
+3. Masukkan token di halaman aktivasi, pindai QR dengan aplikasi authenticator, lalu masukkan kode enam digit. Token berlaku 15 menit.
+4. Masuk kembali dengan kode authenticator berikutnya. Setelah itu, zCloud membuka **Panel Admin** di `/panel`.
 
-Akun baru pada domain HTTPS perlu verifikasi email. Isi `ZCLOUD_SMTP_URL` dan `ZCLOUD_MAIL_FROM` di konfigurasi deployment untuk pengiriman otomatis. Transport mendukung SMTP dengan STARTTLS atau SMTPS. Jika pengiriman email belum dikonfigurasi, operator bisa membuat tautan berikut dari folder deployment dan mengirimnya ke alamat email yang terdaftar.
+Sesi aktivasi hanya memberi akses ke penyetelan 2FA. SMTP tidak diperlukan untuk aktivasi operator. Setelah masuk dengan 2FA, sesi operator berlaku maksimal satu jam.
+
+### SMTP dan verifikasi pelanggan
+
+Buka **Panel Admin → Pengguna & Akses → Verifikasi & pengiriman email → Atur SMTP**. Isi hostname publik, alamat pengirim, username, dan kata sandi SMTP dari penyedia Anda. Gunakan STARTTLS pada port 587 atau 2525, atau TLS pada port 465. Simpan dengan kata sandi admin dan kode authenticator terbaru. Pilih **Kirim email uji** untuk mengecek pengiriman ke alamat operator.
+
+Akun pelanggan baru pada domain HTTPS wajib memverifikasi email. Setelah SMTP aktif, zCloud mengirim tautan verifikasi ketika pelanggan mendaftar. Pelanggan menetapkan kata sandi melalui tautan itu. Operator juga dapat mengirim ulang tautan atau mengirim tautan reset dari **Manajemen pengguna**. Jika SMTP belum tersedia, operator dapat membuat tautan sekali pakai dari terminal.
 
 ```bash
 sudo docker compose exec -T api node apps/api/dist/verify-email-link.js pelanggan@example.com
 ```
 
-Penerima menetapkan kata sandinya sendiri ketika memakai tautan verifikasi. Akun lama dapat diverifikasi dengan tautan yang sama. Instalasi loopback bisa mewajibkan verifikasi untuk akun baru dengan `ZCLOUD_REQUIRE_VERIFIED_EMAIL=true`.
+Instalasi loopback dapat mewajibkan verifikasi email dengan `ZCLOUD_REQUIRE_VERIFIED_EMAIL=true`.
 
 ## Login Google, GitHub, dan Discord
 
-Untuk mengaktifkan provider, buat aplikasi OAuth di konsol provider. Gunakan callback dari **Panel Admin → Pengguna & Akses → Login dengan akun lain**. Bentuk callback untuk tiap provider:
+Buka **Panel Admin → Pengguna & Akses → Login dengan akun lain**. Buat aplikasi OAuth di konsol provider dan daftarkan URL callback yang sesuai dengan domain zCloud.
 
 | Provider | Callback |
 | --- | --- |
@@ -30,15 +38,9 @@ Untuk mengaktifkan provider, buat aplikasi OAuth di konsol provider. Gunakan cal
 | GitHub | `https://domain-anda/api/auth/callback/github` |
 | Discord | `https://domain-anda/api/auth/callback/discord` |
 
-Di `/opt/zcloud/.env`, isi **client ID** dan **client secret** sesuai pasangan variabel di bawah, kemudian jalankan ulang installer dengan domain HTTPS yang sama.
+Pilih **Atur** pada provider, masukkan client ID dan client secret, lalu konfirmasi dengan kata sandi admin dan kode authenticator. Tombol provider aktif akan muncul di halaman Masuk dan Daftar pada domain HTTPS. Pendaftaran sosial mengikuti kebijakan pendaftaran dan memerlukan email yang diverifikasi provider. Untuk akun lama, masuk dengan metode yang sudah ada, lalu tautkan provider dalam 10 menit lewat **Akun → Koneksi akun** dengan alamat email yang sama.
 
-| Provider | Client ID | Client secret |
-| --- | --- | --- |
-| Google | `ZCLOUD_OAUTH_GOOGLE_CLIENT_ID` | `ZCLOUD_OAUTH_GOOGLE_CLIENT_SECRET` |
-| GitHub | `ZCLOUD_OAUTH_GITHUB_CLIENT_ID` | `ZCLOUD_OAUTH_GITHUB_CLIENT_SECRET` |
-| Discord | `ZCLOUD_OAUTH_DISCORD_CLIENT_ID` | `ZCLOUD_OAUTH_DISCORD_CLIENT_SECRET` |
-
-Tombol hanya muncul untuk provider yang kedua kredensialnya terisi dan memakai domain HTTPS. Pendaftaran sosial mengikuti kebijakan pendaftaran di panel admin dan memerlukan email yang sudah diverifikasi oleh provider. Untuk akun lama, masuk dengan metode yang sudah ada, lalu tautkan provider dari **Akun → Koneksi akun** dalam 10 menit setelah login. Email provider harus sama. Login admin memakai kata sandi dan 2FA.
+Perubahan SMTP dan OAuth dari panel berlaku langsung. Setelan `.env` yang sudah ada tetap dapat dipakai melalui **Gunakan setelan VPS**. Kredensial yang disimpan lewat panel dienkripsi dan hanya ditulis dari formulir. Cadangkan `ZCLOUD_AUTH_ENCRYPTION_KEY` bersama database untuk memulihkan kredensial panel dan konfigurasi 2FA.
 
 ## Firewall dan penyimpanan
 

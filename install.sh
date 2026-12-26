@@ -334,14 +334,14 @@ for ((attempt=1; attempt<=20; attempt++)); do
       [[ "$result" == *'"service":"zcloud-api"'* ]]; then
     printf '\nzCloud berjalan di %s\nFolder deployment: %s\n' "$url" "$install_dir"
     if [[ "$admin_result" == ready && -n "$admin_email" && -n "$auth_origin" ]]; then
-      printf 'Masuk ke Panel Admin di %s/panel dengan email %s.\n' "$url" "${admin_email,,}"
+      printf 'Masuk melalui %s/masuk dengan email operator %s.\n' "$url" "${admin_email,,}"
     elif [[ "$admin_result" == ready && -f "$admin_file" ]]; then
       printf 'Kredensial masuk Panel Admin tersimpan di %s (akses root).\n' "$admin_file"
     elif [[ "$admin_result" == existing && -n "$admin_email" ]]; then
       printf 'Akun operator yang sudah ada tetap digunakan.\n'
     fi
     if [[ -n "$auth_origin" ]]; then
-      printf 'Aktifkan 2FA untuk akses admin. Buat token dari folder deployment dengan:\n  sudo docker compose exec -T api node apps/api/dist/admin-enrollment.js admin@contoh.com\nGanti alamat contoh dengan email operator Anda.\n'
+      printf 'Operator baru diarahkan ke /aktivasi-operator setelah login awal. Buat token dari folder deployment.\n  sudo docker compose exec -T api node apps/api/dist/admin-enrollment.js admin@contoh.com\nGanti alamat contoh dengan email operator Anda. Setelah 2FA aktif, masuk kembali untuk membuka panel admin.\n'
     fi
     if [[ "$site" == :80 && "$bind" == 0.0.0.0 ]]; then
       printf 'Akses IPv4 publik di port %s menampilkan landing page. Gunakan domain HTTPS untuk masuk ke panel.\n' "$current_port"

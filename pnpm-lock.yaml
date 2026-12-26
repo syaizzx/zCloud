@@ -26,6 +26,9 @@ importers:
       fastify:
         specifier: 5.12.10
         version: 5.12.10
+      ipaddr.js:
+        specifier: 2.5.0
+        version: 2.5.0
       nodemailer:
         specifier: ^11.1.0
         version: 11.1.0

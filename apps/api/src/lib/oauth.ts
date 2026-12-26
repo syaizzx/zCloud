@@ -2,10 +2,11 @@ import * as oauth from 'oauth4webapi';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { prisma, Prisma } from '@zcloud/database';
 import {
-  authOrigin, secureSession, isSameOrigin, checkRateLimit, getClientIp, createSessionToken,
+  authOrigin, secureSession, isSameOrigin, isAccountEmail, checkRateLimit, getClientIp, createSessionToken,
   hashSessionToken, hashPassword, SESSION_COOKIE_NAME, SESSION_TTL_MS,
 } from './auth.js';
-import { isAccountEmail } from './email-verification.js';
+
+import { readIntegrationStatus, readOAuth } from './integration-settings.js';
 import { readAuthPolicy } from './operator-auth.js';
 import { requestTrial } from './subscriptions.js';
 
@@ -37,17 +38,19 @@ const isProvider = (value: string): value is Provider => Object.hasOwn(providers
 const nonceFor = (state: string) => hashSessionToken(`zcloud-oidc:${state}`);
 const recent = (createdAt: Date) => createdAt.getTime() > Date.now() - flowMs;
 
-function providerConfig(provider: Provider) {
-  const id = process.env[`ZCLOUD_OAUTH_${provider.toUpperCase()}_CLIENT_ID`]?.trim();
-  const secret = process.env[`ZCLOUD_OAUTH_${provider.toUpperCase()}_CLIENT_SECRET`]?.trim();
-  if (!secureSession || !id || !secret) return null;
+async function providerConfig(provider: Provider) {
+  if (!secureSession) return null;
+  const config = await readOAuth(provider);
+  if (!config) return null;
   const callback = new URL(`/api/auth/callback/${provider}`, authOrigin).href;
-  return { server: providers[provider], client: { client_id: id }, secret, callback };
+  return { server: providers[provider], client: { client_id: config.clientId }, secret: config.clientSecret, callback };
 }
 
-export function oauthProviders() {
-  return (Object.keys(providers) as Provider[]).map(id => ({
-    id, label: providers[id].label, enabled: Boolean(providerConfig(id)),
+type ProviderStatus = Awaited<ReturnType<typeof readIntegrationStatus>>['oauth'];
+
+export function oauthProviders(status: ProviderStatus) {
+  return status.map(({ id, enabled, source, clientId }) => ({
+    id, label: providers[id].label, enabled, source, clientId,
     callback: secureSession ? new URL(`/api/auth/callback/${id}`, authOrigin).href : null,
   }));
 }
@@ -67,7 +70,7 @@ async function profileRequest(url: string, token: string, signal: AbortSignal): 
   return response.json();
 }
 
-async function readProfile(provider: Provider, config: NonNullable<ReturnType<typeof providerConfig>>, query: URLSearchParams, state: string, verifier: string) {
+async function readProfile(provider: Provider, config: NonNullable<Awaited<ReturnType<typeof providerConfig>>>, query: URLSearchParams, state: string, verifier: string) {
   const { server, client, secret, callback } = config;
   const parameters = oauth.validateAuthResponse(server, client, query, state);
   const signal = AbortSignal.timeout(12_000);
@@ -104,7 +107,7 @@ export function registerOAuth(app: FastifyInstance, getSession: Lookup) {
     if (!session) return reply.code(401).send({ error: 'Belum masuk.' });
     if (session.user.role !== 'CUSTOMER') return reply.code(403).send({ error: 'Koneksi sosial hanya tersedia bagi pelanggan.' });
     const identities = await prisma.oAuthIdentity.findMany({ where: { userId: session.user.id }, select: { provider: true } });
-    return { fresh: recent(session.createdAt), providers: oauthProviders()
+    return { fresh: recent(session.createdAt), providers: oauthProviders((await readIntegrationStatus()).oauth)
       .filter(provider => provider.enabled || identities.some(identity => identity.provider === provider.id))
       .map(({ id, label, enabled }) => ({ id, label, enabled, linked: identities.some(identity => identity.provider === id) })) };
   });
@@ -112,7 +115,7 @@ export function registerOAuth(app: FastifyInstance, getSession: Lookup) {
   app.post<{ Params: ProviderParams; Body: Begin }>('/api/auth/oauth/:provider/start', async (request, reply) => {
     if (!isSameOrigin(request)) return reply.code(403).send({ error: 'Permintaan lintas origin ditolak.' });
     const { provider } = request.params;
-    const config = isProvider(provider) ? providerConfig(provider) : null;
+    const config = isProvider(provider) ? await providerConfig(provider) : null;
     if (!isProvider(provider) || !config) return reply.code(404).send({ error: 'Provider belum tersedia.' });
     const { intent, plan } = request.body ?? {};
     if (intent !== 'login' && intent !== 'register' && intent !== 'link') {
@@ -148,7 +151,7 @@ export function registerOAuth(app: FastifyInstance, getSession: Lookup) {
 
   app.get<{ Params: ProviderParams }>('/api/auth/callback/:provider', async (request, reply) => {
     const { provider } = request.params;
-    const config = isProvider(provider) ? providerConfig(provider) : null;
+    const config = isProvider(provider) ? await providerConfig(provider) : null;
     const query = new URL(request.url, authOrigin || 'http://localhost').searchParams;
     const state = query.get('state');
     if (!isProvider(provider) || !config || !state || state.length !== 43 || state !== request.cookies[flowCookie]) {
