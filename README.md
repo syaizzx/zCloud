@@ -54,7 +54,7 @@ Jalankan `pnpm dev:api` dan `pnpm dev:web` pada terminal terpisah. Buka `http://
 
 Daftar dan masuk melalui web. Pelanggan dapat melihat paket, mengajukan trial Play, atau membeli paket melalui Midtrans jika pembayaran telah diaktifkan. Operator meninjau pengajuan trial Play dari `/panel`. Setelah disetujui, bot dibuat otomatis dan masa trial dimulai ketika instance sehat.
 
-Di `/panel`, operator dapat menautkan instance lama ke akun pelanggan. Pelanggan dapat membuka **Instance Saya** untuk melihat status, resource, dan log, mengatur daya, serta melakukan pairing lewat QR atau kode. Hubungkan setiap akun WhatsApp dari menu **Perangkat tertaut** di ponsel.
+Di `/panel`, pengajuan pelanggan yang disetujui otomatis membuat dan menautkan instance sesuai paket. Penautan manual tersedia untuk instance lama dari CLI. Instance WhatsApp lama hanya dapat ditautkan jika berjalan dan belum memiliki sesi. Pelanggan dapat membuka **Instance Saya** untuk melihat status, resource, dan log, mengatur daya, serta melakukan pairing lewat QR atau kode. Hubungkan setiap akun WhatsApp dari menu **Perangkat tertaut** di ponsel.
 
 ### Konfirmasi pembayaran tanpa Midtrans
 

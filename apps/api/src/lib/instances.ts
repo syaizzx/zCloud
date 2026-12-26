@@ -35,7 +35,9 @@ export function agent<T>(action: string, target?: Target, options?: { method?: s
         if (result.length > 256 * 1024) request.destroy(new Error('Respons agent terlalu besar.'));
       });
       response.on('end', () => {
-        if (response.statusCode !== 200) return reject(Object.assign(new Error('Agent tidak dapat menjalankan operasi.'), { status: response.statusCode }));
+        if (response.statusCode !== 200) {
+          return reject(Object.assign(new Error('Agent tidak dapat menjalankan operasi.'), { status: response.statusCode }));
+        }
         try { resolve(JSON.parse(result) as T); }
         catch { reject(new Error('Respons agent tidak valid.')); }
       });
@@ -70,9 +72,16 @@ export function registerManagedInstances(app: FastifyInstance, getSession: Sessi
     const session = await getSession(request);
     if (!session) return reply.code(401).send({ error: 'Belum masuk.' });
     const instances = await prisma.managedInstance.findMany({
-      where: { ownerId: session.user.id }, orderBy: { createdAt: 'desc' }, select: instanceFields,
+      where: { ownerId: session.user.id }, orderBy: { createdAt: 'desc' },
+      select: { ...instanceFields, subscription: { select: { status: true, expiresAt: true } } },
     });
-    return { user: session.user, instances };
+    const now = new Date();
+    return {
+      user: session.user,
+      instances: instances.map(({ subscription, ...item }) => ({
+        ...item, available: !subscription || (subscription.status === 'ACTIVE' && !!subscription.expiresAt && subscription.expiresAt > now),
+      })),
+    };
   });
 
   app.get<InstanceParams>('/api/instances/:id', async (request, reply) => {
@@ -166,6 +175,12 @@ export function registerManagedInstances(app: FastifyInstance, getSession: Sessi
     if (!list) return reply.code(503).send({ error: 'Agent node belum tersedia.' });
     const target = list.find(row => row.id === engineId && !row.id.startsWith('order-') && row.desired !== 'deleting' && identityExists.test(row.identity));
     if (!target) return reply.code(404).send({ error: 'Instance tidak ditemukan di node.' });
+    if (target.runtime === 'whatsapp') {
+      const status = await agent<Pairing>('whatsapp-status', { engineId: target.id, engineIdentity: target.identity }).catch(() => null);
+      if (!status || status.state !== 'unpaired') {
+        return reply.code(409).send({ error: 'Hanya instance yang berjalan dan belum memiliki sesi WhatsApp yang boleh ditautkan.' });
+      }
+    }
     const owner = await prisma.user.findUnique({ where: { email: email.trim().toLowerCase(), role: 'CUSTOMER', status: 'ACTIVE' } });
     if (!owner) return reply.code(404).send({ error: 'Akun pelanggan aktif tidak ditemukan.' });
     const instance = await prisma.$transaction(async tx => {

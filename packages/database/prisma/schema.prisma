@@ -149,6 +149,7 @@ model TrialClaim {
   updatedAt      DateTime    @default(now()) @updatedAt
   expiresAt      DateTime?
   convertedAt    DateTime?
+  provisioningIssue String?
 
   user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   subscription Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
@@ -222,6 +223,7 @@ model Invoice {
   expiredAt      DateTime?
   cancelledAt    DateTime?
   refundedAt     DateTime?
+  provisioningIssue String?
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt
 

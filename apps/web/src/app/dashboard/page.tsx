@@ -1,58 +1,35 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { AppShell } from '@/components/app-shell';
 import { StatusBadge } from '@/components/status-badge';
 import { formatCpu, formatDate, formatIDR, formatRam } from '@/lib/format';
 
-interface OverviewResponse {
-  user: {
-    id: string;
-    name: string;
-    email: string;
-    role: 'ADMIN' | 'CUSTOMER';
-    trialClaim?: { status: string; expiresAt: string | null } | null;
-  };
-  subscriptions: Array<{
-    id: string;
-    label?: string | null;
-    status: string;
-    expiresAt?: string | null;
-    plan: { slug: string; name: string; cpuMilli: number; memoryMiB: number; isTrial: boolean };
-  }>;
-  invoices: Array<{
-    id: string;
-    number: string;
-    amountIDR: number;
-    status: string;
-    dueAt: string;
-    order?: { plan?: { name: string } };
-  }>;
-}
+import { invoiceProgress, provisioningLabel, type BillingOverview } from '@/lib/billing';
+import { panelRequest } from '@/lib/instances';
+import { usePolling } from '@/lib/use-polling';
 
 export default function DashboardPage() {
   const router = useRouter();
-  const [data, setData] = useState<OverviewResponse | null>(null);
+  const [data, setData] = useState<BillingOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    fetch('/api/billing/overview', { credentials: 'same-origin' })
-      .then(async res => {
-        if (res.status === 401) {
-          router.replace('/masuk?next=/dashboard');
-          return null;
-        }
-        const json = (await res.json()) as OverviewResponse & { error?: string };
-        if (!res.ok) throw new Error(json.error ?? 'Gagal memuat dashboard.');
-        return json;
-      })
-      .then(result => {
-        if (result) setData(result);
-      })
-      .catch((err: Error) => setError(err.message));
+  const load = useCallback(async (signal: AbortSignal) => {
+    try {
+      const overview = await panelRequest<BillingOverview>('/api/billing/overview', { signal });
+      if (signal.aborted) return;
+      setData(overview);
+      setError(null);
+    } catch (reason) {
+      if (signal.aborted) return;
+      const failure = reason as Error & { status?: number };
+      if (failure.status === 401) router.replace('/masuk?next=/dashboard');
+      else setError(failure.message);
+    }
   }, [router]);
+  usePolling(load, 5000);
 
   const user = data?.user;
   const subscriptions = data?.subscriptions ?? [];
@@ -87,14 +64,14 @@ export default function DashboardPage() {
       <section className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-2xl border border-slate-200 bg-white p-4">
           <span className="text-xs text-slate-500">Langganan Aktif</span>
-          <strong className="mt-1.5 block text-2xl font-semibold tabular-nums">{activeSubs}</strong>
+          <strong className="mt-1.5 block text-2xl font-semibold tabular-nums">{data ? activeSubs : '—'}</strong>
           <small className="text-xs text-slate-500">Langganan yang berjalan</small>
         </div>
         <div className="rounded-2xl border border-slate-200 bg-white p-4">
           <span className="text-xs text-slate-500">Status Trial Play</span>
           <strong className="mt-1.5 block text-2xl font-semibold">
             {user?.trialClaim
-              ? ({ PENDING: 'Menunggu persetujuan', APPROVED: 'Menyiapkan bot', REJECTED: 'Ditolak',
+              ? ({ PENDING: 'Menunggu persetujuan', APPROVED: provisioningLabel(user.trialClaim.provisioningIssue), REJECTED: 'Ditolak',
                 ACTIVE: 'Aktif', EXPIRED: 'Berakhir', CONVERTED: 'Dikonversi' } as Record<string, string>)[user.trialClaim.status] ?? user.trialClaim.status
               : 'Belum diklaim'}
           </strong>
@@ -104,12 +81,12 @@ export default function DashboardPage() {
         </div>
         <div className="rounded-2xl border border-slate-200 bg-white p-4">
           <span className="text-xs text-slate-500">Invoice Pending</span>
-          <strong className="mt-1.5 block text-2xl font-semibold tabular-nums">{pendingInvoices.length}</strong>
+          <strong className="mt-1.5 block text-2xl font-semibold tabular-nums">{data ? pendingInvoices.length : '—'}</strong>
           <small className="text-xs text-slate-500">Menunggu pembayaran</small>
         </div>
         <div className="rounded-2xl border border-slate-200 bg-white p-4">
           <span className="text-xs text-slate-500">Total Tagihan Pending</span>
-          <strong className="mt-1.5 block text-2xl font-semibold tabular-nums">{formatIDR(pendingTotal)}</strong>
+          <strong className="mt-1.5 block text-2xl font-semibold tabular-nums">{data ? formatIDR(pendingTotal) : '—'}</strong>
           <small className="text-xs text-slate-500">Dalam rupiah</small>
         </div>
       </section>
@@ -147,12 +124,11 @@ export default function DashboardPage() {
                     <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-500">
                       Langganan <StatusBadge label={sub.status} />
                     </span>
-                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-500">
-                      Container <StatusBadge label="Belum tersedia" tone="mute" />
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-500">
-                      WhatsApp <StatusBadge label="Belum tersedia" tone="mute" />
-                    </span>
+                    {sub.status === 'ACTIVE' && sub.managedInstance && (
+                      <Link href={`/instances/${sub.managedInstance.id}`} className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-[#1948c8]">
+                        Buka instance
+                      </Link>
+                    )}
                   </div>
                 </div>
               </article>
@@ -192,7 +168,10 @@ export default function DashboardPage() {
                     <td className="font-mono-code py-3 pr-4 text-xs">{inv.number}</td>
                     <td className="py-3 pr-4">{inv.order?.plan?.name ?? 'Paket'}</td>
                     <td className="py-3 pr-4">{formatIDR(inv.amountIDR)}</td>
-                    <td className="py-3 pr-4"><StatusBadge label={inv.status} /></td>
+                    <td className="py-3 pr-4">
+                      <StatusBadge label={inv.status} />
+                      {invoiceProgress(inv) && <p className="mt-1 text-xs text-slate-600">{invoiceProgress(inv)}</p>}
+                    </td>
                     <td className="py-3">{formatDate(inv.dueAt)}</td>
                   </tr>
                 ))
