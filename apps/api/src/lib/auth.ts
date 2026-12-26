@@ -84,3 +84,7 @@ export function formatInvoiceNumber(date = new Date()): string {
   const suffix = randomBytes(8).toString('hex').toUpperCase();
   return `INV-${year}-${suffix}`;
 }
+
+export function isAccountEmail(email: string) {
+  return email.length <= 254 && !/[<>(),;:"\\\[\]]/.test(email) && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}

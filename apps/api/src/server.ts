@@ -1,5 +1,6 @@
+import { readIntegrationStatus } from './lib/integration-settings.js';
 import { oauthProviders, registerOAuth } from './lib/oauth.js';
-import { emailVerificationRequired, isAccountEmail, registerEmailVerification, sendVerification, verifyNotice, verifiedAccount } from './lib/email-verification.js';
+import { emailVerificationRequired, registerEmailVerification, sendVerification, verifyNotice, verifiedAccount } from './lib/email-verification.js';
 import { registerAccountSecurity } from './lib/account-security.js';
 import { consumeTotp, ENROLLMENT_TTL_MS, OPERATOR_SESSION_MS, totpEnabled } from './lib/totp.js';
 import { readAuthPolicy, registerOperatorAuth } from './lib/operator-auth.js';
@@ -26,6 +27,7 @@ import {
   authOrigin,
   secureSession,
   isSameOrigin,
+  isAccountEmail,
   sanitizeNextPath,
   verifyPassword,
 } from './lib/auth.js';
@@ -102,7 +104,7 @@ app.get('/healthz', async (_request, reply) => {
 
 app.get('/api/auth/config', async () => ({ enabled: authEnabled, origin: authOrigin,
   registrationEnabled: authEnabled && (await readAuthPolicy()).registrationEnabled,
-  providers: oauthProviders().filter(provider => provider.enabled).map(({ id, label }) => ({ id, label })),
+  providers: oauthProviders((await readIntegrationStatus()).oauth).filter(provider => provider.enabled).map(({ id, label }) => ({ id, label })),
 }));
 
 app.setErrorHandler((error, request, reply) => {
@@ -267,7 +269,7 @@ app.post<{ Body: { email?: string; password?: string; next?: string; otp?: strin
     setSessionCookie(reply, raw, ttl);
     return reply.send({
       user: { id: user.id, name: user.name, email: user.email, role: user.role },
-      redirectTo: operator ? (user.totpSecret ? '/panel' : '/akun') : nextPath,
+      redirectTo: operator ? (user.totpSecret ? '/panel' : '/aktivasi-operator') : nextPath,
     });
   },
 );

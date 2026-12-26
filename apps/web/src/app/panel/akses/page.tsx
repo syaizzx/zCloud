@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useRouter } from 'next/navigation';
 import { KeyRound, Mail, Search, ShieldCheck } from 'lucide-react';
 import { AppShell } from '@/components/app-shell';
+import { OAuthEditor, SmtpEditor, type IntegrationChange, type ProviderStatus, type SmtpStatus } from '@/components/integration-controls';
 import { StatusBadge } from '@/components/status-badge';
 import { panelRequest, type PanelUser } from '@/lib/instances';
 
@@ -20,15 +21,18 @@ interface AuthControls {
   emailVerificationRequired: boolean;
   mailConfigured: boolean;
   hasMore: boolean;
-  providers?: Array<{ id: string; label: string; enabled: boolean; callback: string | null }>;
+  providers?: ProviderStatus[];
+  smtp?: SmtpStatus;
+  integrationsAvailable?: boolean;
   customers: Customer[];
 }
 type Change = {
-  action: 'registration' | 'revoke-sessions' | 'resend-verification' | 'send-password-reset';
+  action: 'registration' | 'revoke-sessions' | 'resend-verification' | 'send-password-reset' | 'integration' | 'smtp-test';
   label: string;
   description: string;
   customerId?: string;
   registrationEnabled?: boolean;
+  integration?: IntegrationChange;
 };
 const inputClass = 'min-w-0 rounded-xl border border-[var(--zc-line)] bg-[var(--zc-card)] px-3 py-2.5 text-sm';
 
@@ -94,13 +98,17 @@ export default function AdminAccessPage() {
       await panelRequest(`/api/operator/auth/${pending.action}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          integrationId: pending.integration?.integrationId, mode: pending.integration?.mode, settings: pending.integration?.settings,
           customerId: pending.customerId, registrationEnabled: pending.registrationEnabled,
           password: fields.get('password'), code: fields.get('code'),
         }),
       });
       dialog.current?.close();
       setNotice(pending.action === 'registration' ? 'Kebijakan pendaftaran diperbarui.'
-        : pending.action === 'revoke-sessions' ? 'Sesi pelanggan telah dicabut.' : 'Tautan telah dikirim ke email pelanggan.');
+        : pending.action === 'revoke-sessions' ? 'Sesi pelanggan telah dicabut.'
+        : pending.action === 'integration' ? 'Pengaturan integrasi diperbarui.'
+        : pending.action === 'smtp-test' ? 'Email uji telah dikirim ke alamat operator.'
+        : 'Tautan telah dikirim ke email pelanggan.');
       await load();
     } catch (reason) {
       const error = reason as Error & { status?: number };
@@ -134,18 +142,23 @@ export default function AdminAccessPage() {
           <h2 className="flex items-center gap-2 font-bold"><Mail size={18} className="zc-accent" /> Verifikasi &amp; pengiriman email</h2>
           <p className="mt-3"><StatusBadge label={data.mailConfigured ? 'SMTP dikonfigurasi' : 'SMTP belum dikonfigurasi'} tone={data.mailConfigured ? 'ok' : 'warn'} /></p>
           <p className="zc-muted mt-2 text-sm">{data.emailVerificationRequired ? 'Akun baru wajib memverifikasi email.' : 'Verifikasi email opsional untuk akun baru pada instalasi lokal.'}</p>
-          {!data.mailConfigured && <p className="zc-muted mt-2 text-sm">Atur SMTP di konfigurasi VPS untuk mengirim tautan dari panel.</p>}
+          <div className="mt-3 space-y-3">
+            {data.integrationsAvailable && data.smtp && <SmtpEditor key={JSON.stringify(data.smtp)} value={data.smtp}
+              prepare={integration => ask({ action: 'integration', label: integration.label, description: integration.description, integration })} />}
+            {data.mailConfigured && user && <button type="button" className="zc-btn" onClick={() => ask({
+              action: 'smtp-test', label: 'Kirim email uji',
+              description: `Pesan uji akan dikirim ke ${user.email}.`,
+            })}>Kirim email uji</button>}
+          </div>
         </section>
       </div>
       {!!data.providers?.length && <section className="zc-card p-5">
         <h2 className="flex items-center gap-2 font-bold"><KeyRound size={18} className="zc-accent" /> Login dengan akun lain</h2>
-        <p className="zc-muted mt-2 text-sm">Tombol ditampilkan setelah client ID dan client secret dipasang di VPS dengan HTTPS.</p>
+        <p className="zc-muted mt-2 text-sm">Daftarkan URL callback di konsol provider, lalu simpan kredensialnya di sini. Login sosial memerlukan HTTPS.</p>
         <ul className="mt-3 divide-y divide-[var(--zc-line)]">
-          {data.providers.map(provider => <li key={provider.id} className="flex flex-wrap items-start justify-between gap-2 py-3">
-            <div className="min-w-0"><strong className="text-sm">{provider.label}</strong>
-              {provider.callback && <code className="zc-muted block break-all text-xs">{provider.callback}</code>}</div>
-            <StatusBadge label={provider.enabled ? 'Aktif' : 'Belum dikonfigurasi'} tone={provider.enabled ? 'ok' : 'mute'} />
-          </li>)}
+          {data.providers.map(provider => <OAuthEditor key={JSON.stringify(provider)} provider={provider}
+            available={data.integrationsAvailable === true}
+            prepare={integration => ask({ action: 'integration', label: integration.label, description: integration.description, integration })} />)}
         </ul>
       </section>}
       <section className="zc-card p-5" aria-busy={loading}>

@@ -132,6 +132,14 @@ model AuthPolicy {
   @@map("auth_policy")
 }
 
+model AuthIntegration {
+  id         String  @id
+  enabled    Boolean @default(true)
+  ciphertext String?
+
+  @@map("auth_integrations")
+}
+
 model OAuthIdentity {
   provider  String
   subject   String

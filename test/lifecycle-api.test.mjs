@@ -172,7 +172,7 @@ test('paid renewal preserves customer data; operator enrollment and access contr
     const authAdmin = otp => post('/api/auth/login', { email: adminUser.email, password, otp });
     const setupLogin = await authAdmin();
     assert.equal(setupLogin.status, 200);
-    assert.equal((await setupLogin.json()).redirectTo, '/akun');
+    assert.equal((await setupLogin.json()).redirectTo, '/aktivasi-operator');
     const setup = setupLogin.headers.get('set-cookie').split(';')[0];
     assert.equal((await fetch(origin + '/api/operator/overview', { headers: { cookie: setup } })).status, 401);
     assert.equal((await post('/api/account/security/totp-prepare', { currentPassword: password }, setup)).status, 403);
@@ -299,6 +299,45 @@ test('paid renewal preserves customer data; operator enrollment and access contr
     assert.equal((await fetch(origin + '/api/auth/me', { headers: { cookie: renewedCookie } })).status, 401);
     await db.session.updateMany({ where: { userId: adminUser.id, operatorVerifiedAt: { not: null } }, data: { operatorVerifiedAt: new Date(0) } });
     assert.equal((await fetch(origin + '/api/operator/overview', { headers: { cookie: admin } })).status, 401);
+    // Use a separate verified operator fixture so the previous test's consumed codes do not affect setup.
+    const source = await db.user.findUniqueOrThrow({ where: { id: adminUser.id } });
+    const configAdmin = await db.user.create({
+      data: { email: 'config-operator@example.test', name: 'Configuration operator', role: 'ADMIN',
+        passwordHash: source.passwordHash, totpSecret: source.totpSecret },
+    });
+    if (Date.now() % 30_000 > 27_000) await delay(3100);
+    const setupTime = Date.now();
+    const prev = codes.generate({ timestamp: setupTime - 30_000 });
+    const login = await post('/api/auth/login', { email: configAdmin.email, password, otp: prev });
+    assert.equal(login.status, 200, await login.clone().text());
+    const configSession = login.headers.get('set-cookie').split(';')[0];
+    const path = '/api/operator/auth/integration';
+    const smtpFields = { integrationId: 'smtp', mode: 'save',
+      settings: { host: 'smtp.example.test', port: 587, tls: 'starttls', from: 'zcloud@example.test',
+        username: 'fixture-smtp-user', serviceSecret: 'fixture-smtp-secret' } };
+    const current = codes.generate({ timestamp: setupTime });
+    const next = codes.generate({ timestamp: setupTime + 30_000 });
+    assert.equal((await post(path, { ...smtpFields, password, code: current }, stranger)).status, 403);
+    assert.equal((await post(path, { ...smtpFields, password }, configSession)).status, 400);
+    const smtpSave = await post(path, { ...smtpFields, password, code: current }, configSession);
+    assert.equal(smtpSave.status, 200, await smtpSave.clone().text());
+    const githubFields = { integrationId: 'github', mode: 'save',
+      settings: { clientId: 'panel-github-fixture', serviceSecret: 'panel-github-secret' } };
+    assert.equal((await post(path, { ...githubFields, password, code: current }, configSession)).status, 403);
+    const githubSave = await post(path, { ...githubFields, password, code: next }, configSession);
+    assert.equal(githubSave.status, 200, await githubSave.clone().text());
+    const panelSettings = await get('/api/operator/auth', configSession);
+    assert.equal(panelSettings.smtp.host, 'smtp.example.test');
+    assert.equal(panelSettings.mailConfigured, true);
+    assert.equal(panelSettings.providers.find(row => row.id === 'github').source, 'panel');
+    assert(!JSON.stringify(panelSettings).includes('fixture-smtp-secret'));
+    assert(!JSON.stringify(panelSettings).includes('fixture-smtp-user'));
+    assert(!JSON.stringify(panelSettings).includes('panel-github-secret'));
+    const stored = await db.authIntegration.findUniqueOrThrow({ where: { id: 'github' } });
+    assert(!stored.ciphertext.includes('panel-github-secret'));
+    const overridden = await post('/api/auth/oauth/github/start', { intent: 'login' });
+    assert.equal(new URL((await overridden.json()).url).searchParams.get('client_id'), 'panel-github-fixture');
+    assert.equal((await db.auditLog.count({ where: { actorId: configAdmin.id, action: 'auth.integration.save' } })), 2);
   } catch (error) {
     throw new Error(output, { cause: error });
   } finally {
