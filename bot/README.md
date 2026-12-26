@@ -26,6 +26,7 @@ export async function onMessage(context) {
 | `message` | Pesan asli untuk adapter atau parser proyek. |
 | `socket` | Koneksi WhatsApp milik instance. |
 | `jid` dan `text` | ID chat dan teks pesan bila tersedia. |
+| `reply(content)` | Kirim balasan ke chat asal. Terima teks atau objek konten pesan. |
 | `dataDir` | Direktori yang bisa ditulis dan terpisah untuk setiap instance. |
 
 Proyek mandiri yang mengandalkan perintah start, inisialisasi database, atau listener tambahan perlu disesuaikan saat membuat penghubung. zCloud memanggil `onMessage` untuk pesan masuk. Untuk fitur yang membutuhkan jenis event lain, cek dulu apakah runtime menyediakan event tersebut.
@@ -33,6 +34,31 @@ Proyek mandiri yang mengandalkan perintah start, inisialisasi database, atau lis
 ## Pisahkan pengaturan dan database
 
 Gunakan `dataDir` untuk data yang bisa berubah, seperti nama bot, prefix, pengaturan plugin, dan database lokal. Gunakan config bawaan sebagai template saat file instance belum ada. Periksa path relatif seperti `./config.json` atau `./database.sqlite` dan arahkan penulisannya ke `dataDir`.
+
+Di dalam container, `dataDir` selalu berada di `/state/bot`. Setiap instance punya volume tersendiri, sehingga konfigurasi dan database lokal tetap terpisah meskipun path-nya sama.
+
+Simpan template bersama sebagai `bot/config.default.json`:
+
+```json
+{ "prefix": "." }
+```
+
+Contoh `bot/index.mjs` berikut menyalin template hanya ketika instance belum punya `config.json`:
+
+```js
+import { existsSync, copyFileSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+export async function onMessage({ text, reply, dataDir }) {
+  const file = join(dataDir, 'config.json');
+  if (!existsSync(file)) {
+    copyFileSync(new URL('./config.default.json', import.meta.url), file);
+  }
+  const config = JSON.parse(readFileSync(file, 'utf8'));
+
+  if (text === `${config.prefix}ping`) await reply('pong');
+}
+```
 
 Jika proyek memakai database eksternal, siapkan database dan kredensial yang terpisah per instance. Simpan token, kata sandi database, dan file sesi di luar folder kode yang dibangun ke image.
 
