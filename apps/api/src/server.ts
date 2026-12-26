@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
 import { prisma, Prisma } from '@zcloud/database';
-import { registerManagedInstances } from './lib/instances.js';
+import { agent, registerManagedInstances } from './lib/instances.js';
 import { checkoutEnabled, checkoutUrl, registerCheckout } from './lib/checkout.js';
 import { startProvisioning } from './lib/provisioning.js';
 import { registerOperatorReview } from './lib/operator-review.js';
@@ -330,6 +330,16 @@ app.get('/api/billing/overview', async (request, reply) => {
   });
 });
 
+app.get('/api/billing/availability', async (request, reply) => {
+  const session = await getSession(request);
+  if (!session) return reply.code(401).send({ error: 'Belum masuk.' });
+  const plans = await prisma.plan.findMany({ where: { isActive: true }, select: { slug: true, cpuMilli: true, memoryMiB: true } });
+  const node = await agent<{ available: { cpu_milli: number; memory_mib: number } }>('capacity').catch(() => null);
+  return { available: Object.fromEntries(plans.map(plan => [
+    plan.slug, node ? node.available.cpu_milli >= plan.cpuMilli && node.available.memory_mib >= plan.memoryMiB : null,
+  ])) };
+});
+
 app.post<{ Body: { plan?: string; subscriptionId?: string; idempotencyKey?: string } }>(
   '/api/billing/orders',
   async (request, reply) => {
@@ -382,6 +392,14 @@ app.post<{ Body: { plan?: string; subscriptionId?: string; idempotencyKey?: stri
           (renewalId && existingOrder.subscriptionId !== renewalId)) return reply.code(409).send({ error: 'Referensi pesanan sudah dipakai untuk paket lain.' });
       const url = existingOrder.invoice ? await checkoutUrl(existingOrder.invoice).catch(() => null) : null;
       return reply.send({ type: 'invoice', order: existingOrder, invoice: existingOrder.invoice, checkoutUrl: url });
+    }
+
+    if (!renewalId) {
+      const capacity = await agent<{ available: { cpu_milli: number; memory_mib: number } }>('capacity').catch(() => null);
+      if (!capacity) return reply.code(503).send({ error: 'Kapasitas node belum dapat diperiksa. Coba lagi nanti.' });
+      if (capacity.available.cpu_milli < plan.cpuMilli || capacity.available.memory_mib < plan.memoryMiB) {
+        return reply.code(409).send({ error: 'Kapasitas node tidak cukup untuk paket ini.' });
+      }
     }
 
     const dueAt = new Date(Date.now() + 24 * 60 * 60_000);

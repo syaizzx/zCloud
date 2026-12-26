@@ -14,6 +14,7 @@ import { usePolling } from '@/lib/use-polling';
 
 export default function BillingPage() {
   const router = useRouter();
+  const [availability, setAvailability] = useState<Record<string, boolean | null>>({});
   const [plans, setPlans] = useState<PlanItem[]>([]);
   const [overview, setOverview] = useState<BillingOverview | null>(null);
   const [revision, setRevision] = useState(0);
@@ -45,6 +46,16 @@ export default function BillingPage() {
       .catch(() => { if (!signal.aborted) setNotice({ text: 'Gagal memuat daftar paket.', isError: true }); });
     return () => controller.abort();
   }, []);
+
+  const loadAvailability = useCallback(async (signal: AbortSignal) => {
+    try {
+      const result = await panelRequest<{ available: Record<string, boolean | null> }>('/api/billing/availability', { signal });
+      if (!signal.aborted) setAvailability(result.available);
+    } catch {
+      if (!signal.aborted) setAvailability({});
+    }
+  }, []);
+  usePolling(loadAvailability, 10_000, true, revision);
 
   async function resumeCheckout(id: string) {
     setBusySlug(id);
@@ -150,7 +161,8 @@ export default function BillingPage() {
       )}
       <section className="mb-6 grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
         {plans.map(plan => {
-          const disabled = (plan.isTrial && trialClaimed) || busySlug !== null;
+          const stock = availability[plan.slug];
+          const disabled = stock !== true || (plan.isTrial && trialClaimed) || busySlug !== null;
           return (
             <article
               key={plan.slug}
@@ -161,6 +173,7 @@ export default function BillingPage() {
               }`}
             >
               <h2 className="text-base font-semibold">{plan.name}</h2>
+              <p className="mt-1 text-xs text-slate-500">{stock === true ? 'Kapasitas tersedia saat ini' : stock === false ? 'Kapasitas penuh' : 'Memeriksa kapasitas…'}</p>
               <p className="mt-1 text-xs text-slate-500">{plan.description}</p>
               <p className="mt-3 text-2xl font-bold tracking-tight">
                 {formatIDR(plan.priceIDR)}
@@ -185,7 +198,7 @@ export default function BillingPage() {
               >
                 {busySlug === plan.slug
                   ? 'Memproses...'
-                  : plan.isTrial
+                  : stock === false ? 'Kapasitas penuh' : stock !== true ? 'Memeriksa kapasitas…' : plan.isTrial
                     ? overview?.user.trialClaim?.status === 'REJECTED' ? 'Trial ditolak' : trialClaimed ? 'Sudah diklaim' : 'Ajukan Trial Play'
                     : `${overview?.checkoutEnabled ? 'Beli' : 'Buat Invoice'} ${plan.name}`}
               </button>
