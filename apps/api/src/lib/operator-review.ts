@@ -5,26 +5,41 @@ import { checkoutEnabled } from './checkout.js';
 
 type SessionLookup = (request: FastifyRequest) => Promise<{ user: { id: string; role: string } } | null>;
 type Review = { Params: { resource: string; id: string }; Body: { decision?: string } };
+const invoiceFields = {
+  id: true, number: true, amountIDR: true, provisioningIssue: true,
+  user: { select: { name: true, email: true } },
+  order: { select: { plan: { select: { name: true } } } },
+} as const;
 
 export function registerOperatorReview(app: FastifyInstance, getSession: SessionLookup, wakeProvisioning: () => void) {
   app.get('/api/operator/reviews', async (request, reply) => {
     const session = await getSession(request);
     if (session?.user.role !== 'ADMIN') return reply.code(session ? 403 : 401).send({ error: 'Akses operator diperlukan.' });
-    const [trials, invoices] = await Promise.all([
+    const [trials, invoices, preparing] = await Promise.all([
       prisma.trialClaim.findMany({
         where: { status: { in: ['PENDING', 'APPROVED'] }, user: { status: 'ACTIVE' } },
         orderBy: [{ status: 'asc' }, { claimedAt: 'asc' }], take: 30,
-        select: { id: true, status: true, user: { select: { name: true, email: true } } },
+        select: { id: true, status: true, provisioningIssue: true, user: { select: { name: true, email: true } } },
       }),
       checkoutEnabled ? [] : prisma.invoice.findMany({
         where: { status: 'PENDING', dueAt: { gt: new Date() }, payments: { none: {} },
           order: { status: 'PENDING', type: 'NEW' }, user: { status: 'ACTIVE' } },
         orderBy: { dueAt: 'asc' }, take: 30,
-        select: { id: true, number: true, amountIDR: true, user: { select: { name: true, email: true } },
-          order: { select: { plan: { select: { name: true } } } } },
+        select: invoiceFields,
+      }),
+      prisma.invoice.findMany({
+        where: { status: 'PAID', subscriptionId: null, order: { status: 'PAID', type: 'NEW' } },
+        orderBy: { paidAt: 'asc' }, take: 30, select: invoiceFields,
       }),
     ]);
-    return { trials, invoices, manualInvoicesEnabled: !checkoutEnabled };
+    return {
+      trials,
+      invoices: [
+        ...invoices.map(invoice => ({ ...invoice, status: 'PENDING' })),
+        ...preparing.map(invoice => ({ ...invoice, status: 'APPROVED' })),
+      ],
+      manualInvoicesEnabled: !checkoutEnabled,
+    };
   });
 
   app.post<Review>('/api/operator/reviews/:resource/:id', async (request, reply) => {

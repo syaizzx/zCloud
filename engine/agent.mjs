@@ -73,6 +73,9 @@ const server = createServer(async (request, response) => {
     if (input.action === 'provision' && error?.stderr?.includes('Kapasitas CPU/RAM node tidak cukup')) {
       return send(409, { error: 'capacity' });
     }
+    if (input.action === 'provision' && /Batas CPU\/RAM paket node berbeda|Paket [a-z0-9-]+ tidak ditemukan/.test(error?.stderr ?? '')) {
+      return send(422, { error: 'plan_mismatch' });
+    }
     send(code === 'missing_instance' ? 404 : 503, { error: code });
   }
 });

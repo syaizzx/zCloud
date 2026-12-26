@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { Link2, Server } from 'lucide-react';
 import { AppShell } from '@/components/app-shell';
@@ -8,6 +8,7 @@ import { OperatorReviews, type ReviewQueue } from '@/components/operator-reviews
 import { StatusBadge } from '@/components/status-badge';
 import { formatCpu, formatIDR, formatRam } from '@/lib/format';
 import { panelRequest, type Instance, type PanelUser } from '@/lib/instances';
+import { usePolling } from '@/lib/use-polling';
 
 interface Overview {
   user: PanelUser;
@@ -29,6 +30,7 @@ export default function OperatorPanel() {
   const [metrics, setMetrics] = useState<Overview>();
   const [inventory, setInventory] = useState<Inventory>();
   const [reviews, setReviews] = useState<ReviewQueue>();
+  const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -36,24 +38,26 @@ export default function OperatorPanel() {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal: AbortSignal) => {
     try {
-      const overview = await panelRequest<Overview>('/api/operator/overview');
-      setMetrics(overview);
-      const [items, queue] = await Promise.all([
-        panelRequest<Inventory>('/api/operator/instances'),
-        panelRequest<ReviewQueue>('/api/operator/reviews'),
+      const [overview, items, queue] = await Promise.all([
+        panelRequest<Overview>('/api/operator/overview', { signal }),
+        panelRequest<Inventory>('/api/operator/instances', { signal }),
+        panelRequest<ReviewQueue>('/api/operator/reviews', { signal }),
       ]);
+      if (signal.aborted) return;
+      setMetrics(overview);
       setInventory(items);
       setReviews(queue);
+      setLoadError('');
     } catch (reason) {
+      if (signal.aborted) return;
       const failure = reason as Error & { status?: number };
       if (failure.status === 401) router.replace('/masuk?next=/panel');
-      else setError(failure.message);
+      else setLoadError(failure.message);
     }
   }, [router]);
-
-  useEffect(() => { void load(); }, [load]);
+  usePolling(load, 8000, !busy);
 
   async function decide(resource: 'trial' | 'invoice', id: string, decision: 'approve' | 'reject') {
     setBusy(true);
@@ -64,7 +68,6 @@ export default function OperatorPanel() {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ decision }),
       });
       setNotice(decision === 'approve' ? 'Pengajuan disetujui. Bot akan dibuat otomatis.' : 'Pengajuan ditolak.');
-      await load();
     } catch (reason) { setError((reason as Error).message); }
     finally { setBusy(false); }
   }
@@ -81,7 +84,6 @@ export default function OperatorPanel() {
       });
       setNotice('Instance muncul di panel pelanggan.');
       setEngineId(''); setName(''); setEmail('');
-      await load();
     } catch (reason) { setError((reason as Error).message); }
     finally { setBusy(false); }
   }
@@ -93,7 +95,7 @@ export default function OperatorPanel() {
           <p className="mt-1 text-sm text-slate-600">Tinjau pengajuan pelanggan dan kelola instance.</p></div>
         {inventory && <StatusBadge label={inventory.agentOnline ? 'Agent terhubung' : 'Agent belum terhubung'} tone={inventory.agentOnline ? 'ok' : 'warn'} />}
       </div>
-      {error && <p role="alert" className="mt-4 rounded-xl bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
+      {(error || loadError) && <p role="alert" className="mt-4 rounded-xl bg-rose-50 p-3 text-sm text-rose-800">{error || loadError}</p>}
       {notice && <p role="status" className="mt-4 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
       {metrics ? <>
         <dl className="my-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -118,7 +120,7 @@ export default function OperatorPanel() {
             </ul>
           </section>
         )}
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1.55fr)_minmax(270px,1fr)]">
+        <div className="space-y-4">
           <section className="rounded-2xl border border-slate-200 bg-white p-5">
             <div className="mb-4 flex items-center gap-2"><Server className="h-4 w-4 text-[#1948c8]" /><h2 className="font-semibold">Instance pelanggan</h2></div>
             {inventory?.assigned.length ? <div className="overflow-x-auto">
@@ -132,10 +134,11 @@ export default function OperatorPanel() {
                   </tr>)}
                 </tbody>
               </table>
-            </div> : <p className="text-sm text-slate-500">Belum ada instance yang ditautkan ke pelanggan.</p>}
+            </div> : <p className="text-sm text-slate-500">Bot muncul otomatis setelah trial disetujui atau pembayaran dikonfirmasi.</p>}
           </section>
-          <section className="rounded-2xl border border-slate-200 bg-white p-5">
-            <div className="mb-3 flex items-center gap-2"><Link2 className="h-4 w-4 text-[#1948c8]" /><h2 className="font-semibold">Tautkan instance</h2></div>
+          {!!inventory?.unassigned.length && <details className="rounded-2xl border border-slate-200 bg-white p-5">
+            <summary className="cursor-pointer text-sm font-semibold"><Link2 className="mr-2 inline h-4 w-4 text-[#1948c8]" />Tautkan instance lama</summary>
+            <p className="my-3 text-sm text-slate-500">Khusus instance dari CLI. Instance WhatsApp harus berjalan dan belum memiliki sesi.</p>
             <form onSubmit={assign}>
               <fieldset disabled={busy || !inventory?.unassigned.length} className="space-y-3">
                 <label className="grid gap-1 text-sm">Instance node
@@ -153,10 +156,9 @@ export default function OperatorPanel() {
                 <button className="w-full rounded-xl bg-[#1948c8] px-3 py-2.5 text-sm font-semibold text-white disabled:opacity-40">{busy ? 'Menautkan…' : 'Tautkan ke pelanggan'}</button>
               </fieldset>
             </form>
-            {!inventory?.unassigned.length && <p className="mt-3 text-xs text-slate-500">Instance baru harus tersedia di node sebelum ditautkan.</p>}
-          </section>
+          </details>}
         </div>
-      </> : !error && <p role="status" className="mt-6 text-slate-500">Memuat data operator…</p>}
+      </> : !(error || loadError) && <p role="status" className="mt-6 text-slate-500">Memuat data operator…</p>}
     </AppShell>
   );
 }

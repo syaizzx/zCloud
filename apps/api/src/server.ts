@@ -281,12 +281,13 @@ app.get('/api/auth/me', async (request, reply) => {
 app.get('/api/billing/overview', async (request, reply) => {
   const session = await getSession(request);
   if (!session) return reply.code(401).send({ error: 'Belum masuk.' });
-  const [subscriptions, invoices] = await Promise.all([
+  const [subscriptions, invoices, trial] = await prisma.$transaction([
     prisma.subscription.findMany({
       where: { userId: session.user.id },
       orderBy: { createdAt: 'desc' },
       include: {
         plan: { select: { slug: true, name: true, cpuMilli: true, memoryMiB: true, priceIDR: true, isTrial: true } },
+        managedInstance: { select: { id: true } },
       },
     }),
     prisma.invoice.findMany({
@@ -294,13 +295,16 @@ app.get('/api/billing/overview', async (request, reply) => {
       orderBy: { createdAt: 'desc' },
       include: {
         order: { select: { status: true, plan: { select: { slug: true, name: true, durationDays: true } } } },
+        subscription: { select: { managedInstance: { select: { id: true } } } },
       },
     }),
-  ]);
+    prisma.trialClaim.findUnique({
+      where: { userId: session.user.id }, select: { status: true, claimedAt: true, expiresAt: true, provisioningIssue: true },
+    }),
+  ], { isolationLevel: 'RepeatableRead' });
   const now = new Date();
   const statusAt = (status: string, expiresAt?: Date | null) =>
     status === 'ACTIVE' && expiresAt && expiresAt <= now ? 'EXPIRED' : status;
-  const trial = session.user.trialClaim;
   return reply.send({
     user: { ...session.user, trialClaim: trial ? { ...trial, status: statusAt(trial.status, trial.expiresAt) } : null },
     subscriptions: subscriptions.map(sub => ({ ...sub, status: statusAt(sub.status, sub.expiresAt) })),

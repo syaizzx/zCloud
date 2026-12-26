@@ -1,67 +1,50 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Check } from 'lucide-react';
 import { AppShell } from '@/components/app-shell';
 import { StatusBadge } from '@/components/status-badge';
 import { type PlanItem, formatCpu, formatDate, formatIDR, formatRam } from '@/lib/format';
 
-interface OverviewResponse {
-  user: {
-    id: string;
-    name: string;
-    email: string;
-    role: 'ADMIN' | 'CUSTOMER';
-    trialClaim?: { status: string; expiresAt: string | null } | null;
-  };
-  checkoutEnabled: boolean;
-  invoices: Array<{
-    id: string;
-    number: string;
-    amountIDR: number;
-    status: string;
-    dueAt: string;
-    subscriptionId?: string | null;
-    order?: { status: string; plan?: { name: string } };
-  }>;
-}
+import { invoiceProgress, type BillingOverview } from '@/lib/billing';
+import { panelRequest } from '@/lib/instances';
+import { usePolling } from '@/lib/use-polling';
 
 export default function BillingPage() {
   const router = useRouter();
   const [plans, setPlans] = useState<PlanItem[]>([]);
-  const [overview, setOverview] = useState<OverviewResponse | null>(null);
+  const [overview, setOverview] = useState<BillingOverview | null>(null);
+  const [revision, setRevision] = useState(0);
+  const [loadError, setLoadError] = useState('');
   const [busySlug, setBusySlug] = useState<string | null>(null);
   const orderKeys = useRef<Record<string, string>>({});
   const [notice, setNotice] = useState<{ text: string; isError: boolean } | null>(null);
 
-  const loadData = useCallback(async () => {
-    const [plansRes, overviewRes] = await Promise.all([
-      fetch('/api/plans', { credentials: 'same-origin' }),
-      fetch('/api/billing/overview', { credentials: 'same-origin' }),
-    ]);
-    if (overviewRes.status === 401) {
-      router.replace('/masuk?next=/billing');
-      return;
+  const loadOverview = useCallback(async (signal: AbortSignal) => {
+    try {
+      const data = await panelRequest<BillingOverview>('/api/billing/overview', { signal });
+      if (signal.aborted) return;
+      setOverview(data);
+      setLoadError('');
+    } catch (reason) {
+      if (signal.aborted) return;
+      const failure = reason as Error & { status?: number };
+      if (failure.status === 401) router.replace('/masuk?next=/billing');
+      else setLoadError(failure.message);
     }
-    const plansJson = (await plansRes.json().catch(() => ({ plans: [] }))) as { plans: PlanItem[] };
-    const overviewJson = (await overviewRes.json().catch(() => ({}))) as OverviewResponse & { error?: string };
-    if (!overviewRes.ok) {
-      setNotice({ text: overviewJson.error ?? 'Gagal memuat data billing.', isError: true });
-      return;
-    }
-    setPlans(plansJson.plans ?? []);
-    setOverview(overviewJson);
   }, [router]);
+  usePolling(loadOverview, 5000, true, revision);
 
   useEffect(() => {
-    void loadData().catch(() => setNotice({ text: 'Layanan billing sementara tidak tersedia.', isError: true }));
-  }, [loadData]);
-
-  useEffect(() => {
-    const timer = setInterval(() => void loadData().catch(() => {}), 15_000);
-    return () => clearInterval(timer);
-  }, [loadData]);
+    const controller = new AbortController();
+    const signal = controller.signal;
+    panelRequest<{ plans: PlanItem[] }>('/api/plans', { signal })
+      .then(data => { if (!signal.aborted) setPlans(data.plans); })
+      .catch(() => { if (!signal.aborted) setNotice({ text: 'Gagal memuat daftar paket.', isError: true }); });
+    return () => controller.abort();
+  }, []);
 
   async function resumeCheckout(id: string) {
     setBusySlug(id);
@@ -108,7 +91,7 @@ export default function BillingPage() {
         });
       }
       if (res.ok) delete orderKeys.current[slug];
-      await loadData();
+      setRevision(value => value + 1);
     } catch {
       setNotice({ text: 'Tidak dapat terhubung ke server API.', isError: true });
     } finally {
@@ -130,6 +113,7 @@ export default function BillingPage() {
         </p>
       </div>
 
+      {loadError && <p role="alert" className="mb-4 text-sm text-rose-700">{loadError}</p>}
       {notice && (
         <div
           role="status"
@@ -219,13 +203,10 @@ export default function BillingPage() {
                     <td className="py-3 pr-4">{formatIDR(inv.amountIDR)}</td>
                     <td className="py-3 pr-4">
                       <StatusBadge label={inv.status} />
-                      {inv.order?.status === 'REFUND_PENDING' && (
-                        <p className="mt-1 text-xs text-slate-600">Pengembalian dana menunggu operator.</p>
+                      {invoiceProgress(inv) && <p className="mt-1 text-xs text-slate-600">{invoiceProgress(inv)}</p>}
+                      {inv.subscription?.managedInstance && (
+                        <Link className="mt-1 block text-xs text-[#1948c8]" href={`/instances/${inv.subscription.managedInstance.id}`}>Lihat instance</Link>
                       )}
-                      {inv.status === 'PAID' && inv.order?.status === 'PAID' && !inv.subscriptionId && (
-                        <p className="mt-1 text-xs text-slate-600">Instance sedang disiapkan.</p>
-                      )}
-                      {inv.subscriptionId && <a className="mt-1 block text-xs text-[#1948c8]" href="/instances">Lihat instance</a>}
                       {overview?.checkoutEnabled && inv.status === 'PENDING' && (
                         <button type="button" disabled={busySlug !== null} onClick={() => void resumeCheckout(inv.id)}
                           className="mt-1 block text-xs font-semibold text-[#1948c8] disabled:opacity-50">Bayar invoice</button>
