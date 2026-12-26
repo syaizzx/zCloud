@@ -5,6 +5,8 @@ node_modules/
 *.log
 .install.lock
 .zcloud-install
+.zcloud-admin-setup
+admin.credentials
 
 .next/
 dist/

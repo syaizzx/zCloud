@@ -9,19 +9,22 @@ Pada Ubuntu 24.04, siapkan Git lalu ambil repositori:
 ```bash
 git clone https://github.com/syaizzx/zCloud.git
 cd zCloud
+sudo bash install.sh
 ```
 
-| Mode | Perintah | Akses |
+Pada instalasi pertama dari terminal, pilih mode akses, lalu masukkan email dan kata sandi admin. Untuk HTTPS, masukkan nama domain tanpa awalan `https://`. Kata sandi tidak ditampilkan saat diketik.
+
+| Mode | Opsi installer | Akses |
 |---|---|---|
-| Lokal | `sudo bash install.sh` | `http://127.0.0.1:3000` dari VPS, termasuk fitur akun |
-| IPv4 publik | `sudo bash install.sh --public-ip --port 3000` | Landing page HTTP lewat IPv4 publik dan port 3000 |
-| Domain HTTPS | `sudo bash install.sh --domain zcloud.example.com` | Web publik dan fitur akun lewat HTTPS |
+| Lokal | `--port 3000` | `http://127.0.0.1:3000` dari VPS, termasuk fitur akun |
+| IPv4 publik | `--public-ip --port 3000` | Landing page HTTP lewat IPv4 publik dan port 3000 |
+| Domain HTTPS | `--domain zcloud.example.com` | Web publik dan fitur akun lewat HTTPS |
 
 Untuk IPv4 publik, izinkan TCP pada port yang dipilih di firewall dan security group. Untuk HTTPS, ganti domain contoh, arahkan DNS ke VPS, dan izinkan TCP 80/443. Gunakan URL domain yang ditetapkan di installer untuk mendaftar dan masuk.
 
 Satu kali menjalankan installer menyiapkan Docker jika diperlukan, PostgreSQL, katalog paket, web, API, node lokal, agent, dan image runtime WhatsApp. Service berjalan kembali saat Docker hidup setelah reboot. Installer mempertahankan database, akun, dan instance lama ketika dijalankan ulang. Cadangkan database dan volume sesi sebelum memperbarui instalasi.
 
-Untuk masuk ke **Panel Operator** pada instalasi baru, baca email dan kata sandi awal dengan `sudo cat /opt/zcloud/admin.credentials`, lalu masuk melalui halaman login dan buka `/panel`. File kredensial hanya bisa dibaca root. Simpan kredensial di tempat aman dan hapus file tersebut setelah disalin. Instalasi ulang mempertahankan akun operator yang sudah ada.
+Masuk melalui halaman login dengan email dan kata sandi yang kamu pilih, lalu buka **Panel Operator** di `/panel`. Untuk instalasi otomatis tanpa terminal, gunakan `--non-interactive`. Installer akan membuat kredensial awal di `/opt/zcloud/admin.credentials` jika belum ada operator. File ini hanya bisa dibaca root. Instalasi ulang mempertahankan akun operator yang sudah ada.
 
 ### Perbarui instalasi yang sudah ada
 
