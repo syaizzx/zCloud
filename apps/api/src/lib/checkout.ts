@@ -30,11 +30,23 @@ export async function checkoutUrl(invoice: { id: string; number: string; amountI
   if (existing) return existing.status === 'PENDING' ? existing.checkoutUrl : null;
   const order = await prisma.order.findFirstOrThrow({
     where: { invoice: { id: invoice.id } },
-    include: { plan: true },
+    include: { plan: true, subscription: { include: { managedInstance: true } } },
   });
-  const { available } = await agent<{ available: { cpu_milli: number; memory_mib: number } }>('capacity');
-  if (available.cpu_milli < (order.purchasedCpuMilli ?? order.plan.cpuMilli) ||
-      available.memory_mib < (order.purchasedMemoryMiB ?? order.plan.memoryMiB)) return null;
+  async function hasCapacity(cpu: number, memory: number) {
+    const { available } = await agent<{ available: { cpu_milli: number; memory_mib: number } }>('capacity');
+    return available.cpu_milli >= cpu && available.memory_mib >= memory;
+  }
+  if (order.type === 'RENEWAL') {
+    const sub = order.subscription;
+    const instance = sub?.managedInstance;
+    if (!sub || !instance || instance.purgedAt || !['ACTIVE', 'EXPIRED'].includes(sub.status)) return null;
+    if (sub.status === 'EXPIRED' || !sub.expiresAt || sub.expiresAt <= new Date()) {
+      const node = await agent<{ parked: number; cpu_milli: number; memory_mib: number }>('status', instance);
+      if (node.parked && !(await hasCapacity(node.cpu_milli, node.memory_mib))) return null;
+    }
+  } else {
+    if (!(await hasCapacity(order.purchasedCpuMilli ?? order.plan.cpuMilli, order.purchasedMemoryMiB ?? order.plan.memoryMiB))) return null;
+  }
 
   const origin = process.env.ZCLOUD_AUTH_ORIGIN;
   const snap = await midtrans(checkoutHost, '/snap/v1/transactions', {

@@ -10,6 +10,7 @@
     "dev:api": "pnpm --filter @zcloud/api dev",
     "dev:web": "pnpm --filter @zcloud/web dev",
     "build": "pnpm --filter @zcloud/database db:generate && pnpm --filter @zcloud/database build && pnpm --filter @zcloud/api build && pnpm --filter @zcloud/web build",
+    "test": "node --test test/*.test.mjs",
     "typecheck": "pnpm --filter @zcloud/database typecheck && pnpm --filter @zcloud/api typecheck && pnpm --filter @zcloud/web typecheck",
     "db:generate": "pnpm --filter @zcloud/database db:generate",
     "db:push": "pnpm --filter @zcloud/database db:push",
