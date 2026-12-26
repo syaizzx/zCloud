@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { prisma } from '@zcloud/database';
 import { isSameOrigin } from './auth.js';
+import { verifiedAccount } from './email-verification.js';
 import { checkoutEnabled } from './checkout.js';
 
 type SessionLookup = (request: FastifyRequest) => Promise<{ user: { id: string; role: string } } | null>;
@@ -17,7 +18,7 @@ export function registerOperatorReview(app: FastifyInstance, getSession: Session
     if (session?.user.role !== 'ADMIN') return reply.code(session ? 403 : 401).send({ error: 'Akses operator diperlukan.' });
     const [trials, invoices, preparing] = await Promise.all([
       prisma.trialClaim.findMany({
-        where: { status: { in: ['PENDING', 'APPROVED'] }, user: { status: 'ACTIVE' } },
+        where: { status: { in: ['PENDING', 'APPROVED'] }, user: { status: 'ACTIVE', OR: [...verifiedAccount.OR] } },
         orderBy: [{ status: 'asc' }, { claimedAt: 'asc' }], take: 30,
         select: { id: true, status: true, provisioningIssue: true, user: { select: { name: true, email: true } } },
       }),
@@ -61,7 +62,7 @@ export function registerOperatorReview(app: FastifyInstance, getSession: Session
     const changed = await prisma.$transaction(async tx => {
       if (resource === 'trial') {
         const result = await tx.trialClaim.updateMany({
-          where: { id, status: 'PENDING', user: { status: 'ACTIVE' }, subscription: { status: 'PENDING' } },
+          where: { id, status: 'PENDING', user: { status: 'ACTIVE', OR: [...verifiedAccount.OR] }, subscription: { status: 'PENDING' } },
           data: { status: approve ? 'APPROVED' : 'REJECTED' },
         });
         if (!result.count) return false;

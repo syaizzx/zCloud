@@ -1,0 +1,92 @@
+'use client';
+
+import { useEffect, useState, type FormEvent } from 'react';
+import { useRouter } from 'next/navigation';
+import { toDataURL } from 'qrcode';
+import { AppShell } from '@/components/app-shell';
+import { panelRequest, type PanelUser } from '@/lib/instances';
+
+type Security = { user: PanelUser & { emailVerifiedAt: string | null }; twoFactor: boolean; available: boolean; required: boolean };
+type Enrollment = { challenge: string; secret: string; uri: string };
+
+const inputClass = 'w-full rounded-xl border border-slate-300 p-2.5 text-sm';
+const buttonClass = 'rounded-xl bg-[#1948c8] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50';
+
+export default function AccountPage() {
+  const router = useRouter();
+  const [security, setSecurity] = useState<Security>();
+  const [enrollment, setEnrollment] = useState<(Enrollment & { image: string })>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    panelRequest<Security>('/api/account/security', { signal: controller.signal })
+      .then(setSecurity).catch(reason => {
+        if (controller.signal.aborted) return;
+        if (reason.status === 401) router.replace('/masuk');
+        else setError(reason.message);
+      });
+    return () => controller.abort();
+  }, [router]);
+
+  async function submit(event: FormEvent<HTMLFormElement>, action: 'password' | 'totp-prepare' | 'totp-confirm') {
+    event.preventDefault();
+    const fields = Object.fromEntries(new FormData(event.currentTarget));
+    if (action === 'password' && fields.newPassword !== fields.confirmation) {
+      setError('Kedua kata sandi baru harus sama.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      if (action === 'totp-prepare') {
+        const result = await panelRequest<Enrollment>('/api/account/security/totp-prepare', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fields),
+        });
+        setEnrollment({ ...result, image: await toDataURL(result.uri) });
+      } else {
+        await panelRequest(`/api/account/security/${action}`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...fields, challenge: enrollment?.challenge }),
+        });
+        setEnrollment(undefined);
+        router.replace('/masuk');
+      }
+    } catch (reason) { setError((reason as Error).message); }
+    finally { setBusy(false); }
+  }
+
+  return (
+    <AppShell userName={security?.user.name ?? 'zCloud'} userEmail={security?.user.email ?? ''} operator={security?.user.role === 'ADMIN'}>
+      <h1 className="text-2xl font-semibold">Keamanan akun</h1>
+      {error && <p role="alert" className="mt-3 text-sm text-rose-800">{error}</p>}
+      {security && <div className="mt-4 grid gap-4 lg:grid-cols-2">
+        <form onSubmit={event => void submit(event, 'password')} className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5">
+          <h2 className="font-semibold">Ganti kata sandi</h2>
+          <label className="grid gap-1 text-sm">Kata sandi saat ini<input className={inputClass} name="currentPassword" type="password" autoComplete="current-password" required /></label>
+          <label className="grid gap-1 text-sm">Kata sandi baru<input className={inputClass} name="newPassword" type="password" autoComplete="new-password" minLength={12} maxLength={128} required /></label>
+          <label className="grid gap-1 text-sm">Ulangi kata sandi baru<input className={inputClass} name="confirmation" type="password" autoComplete="new-password" minLength={12} maxLength={128} required /></label>
+          {security.twoFactor && <label className="grid gap-1 text-sm">Kode authenticator<input className={inputClass} name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required /></label>}
+          <button className={buttonClass} disabled={busy}>Simpan kata sandi</button>
+        </form>
+        {security.user.role === 'ADMIN' && <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5">
+          <h2 className="font-semibold">Autentikasi dua faktor</h2>
+          {security.twoFactor ? <p className="text-sm text-emerald-700">2FA aktif</p> : security.available ?
+            <form key={enrollment ? 'confirm' : 'prepare'} className="space-y-3"
+              onSubmit={event => void submit(event, enrollment ? 'totp-confirm' : 'totp-prepare')}>
+              {enrollment && <>
+                <p className="text-sm">Pindai dengan aplikasi authenticator, atau masukkan kunci secara manual.</p>
+                <img src={enrollment.image} alt="QR untuk autentikasi dua faktor" width={180} height={180} />
+                <code className="block break-all bg-slate-100 p-2">{enrollment.secret}</code>
+                <label className="grid gap-1 text-sm">Kode authenticator<input className={inputClass} name="code" inputMode="numeric" pattern="[0-9]{6}" required /></label>
+                <p className="text-xs text-slate-600">Gunakan kode berikutnya saat masuk kembali.</p>
+              </>}
+              <label className="grid gap-1 text-sm">Kata sandi saat ini<input className={inputClass} name="currentPassword" type="password" autoComplete="current-password" required /></label>
+              <button className={buttonClass} disabled={busy}>{enrollment ? 'Aktifkan 2FA' : 'Siapkan authenticator'}</button>
+            </form> : <p className="text-sm text-slate-600">Kunci 2FA belum tersedia di VPS.</p>}
+        </section>}
+      </div>}
+    </AppShell>
+  );
+}

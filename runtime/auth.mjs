@@ -5,6 +5,7 @@ import { BufferJSON, initAuthCreds, proto } from '@itsukichan/baileys';
 const path = '/state/whatsapp-session.enc';
 const algorithm = 'aes-256-gcm';
 const key = Buffer.from(process.env.ZCLOUD_SESSION_KEY ?? '', 'base64');
+delete process.env.ZCLOUD_SESSION_KEY;
 if (key.length !== 32) throw new Error('Kunci penyimpanan sesi tidak tersedia.');
 
 function read() {

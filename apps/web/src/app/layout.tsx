@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
 import './globals.css';
 
+export const dynamic = 'force-dynamic';
+
 export const metadata: Metadata = {
   title: 'zCloud — Managed WhatsApp Bot Hosting',
   description: 'Platform hosting bot WhatsApp terisolasi dengan billing terintegrasi.',

@@ -31,7 +31,13 @@ export function openStore(directory) {
       runtime TEXT NOT NULL CHECK (runtime IN ('whatsapp', 'smoke')),
       desired TEXT NOT NULL CHECK (desired IN ('running', 'stopped', 'deleting')),
       identity TEXT,
+      storage_mib INTEGER NOT NULL DEFAULT 1024,
+      storage_project INTEGER,
       parked INTEGER NOT NULL DEFAULT 0 CHECK (parked IN (0, 1))
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS storage_projects (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      instance_id TEXT NOT NULL UNIQUE REFERENCES instances(id) ON DELETE CASCADE
     ) STRICT;
     CREATE TABLE IF NOT EXISTS session_keys (
       instance_id TEXT PRIMARY KEY REFERENCES instances(id) ON DELETE CASCADE,
@@ -40,6 +46,8 @@ export function openStore(directory) {
   `);
   atomic(db, () => {
     const columns = new Set(db.prepare('PRAGMA table_info(instances)').all().map(column => column.name));
+    if (!columns.has('storage_mib')) db.exec('ALTER TABLE instances ADD COLUMN storage_mib INTEGER NOT NULL DEFAULT 1024');
+    if (!columns.has('storage_project')) db.exec('ALTER TABLE instances ADD COLUMN storage_project INTEGER');
     if (!columns.has('parked')) db.exec('ALTER TABLE instances ADD COLUMN parked INTEGER NOT NULL DEFAULT 0 CHECK (parked IN (0, 1))');
     if (!columns.has('identity')) {
       db.exec('ALTER TABLE instances ADD COLUMN identity TEXT');
@@ -139,6 +147,13 @@ export function reserve(db, id, planId, runtime, expected) {
     requireCapacity(db, node, plan.cpu_milli, plan.memory_mib);
     db.prepare("INSERT INTO instances (id, plan_id, cpu_milli, memory_mib, runtime, desired, identity) VALUES (?, ?, ?, ?, ?, 'running', ?)")
       .run(id, planId, plan.cpu_milli, plan.memory_mib, runtime, expected?.identity ?? randomUUID().replaceAll('-', ''));
+    const storageMiB = expected?.storage ?? 1024;
+    if (process.env.ZCLOUD_XFS_STORAGE_DIR) {
+      const project = db.prepare('INSERT INTO storage_projects (instance_id) VALUES (?)').run(id).lastInsertRowid;
+      db.prepare('UPDATE instances SET storage_project = ?, storage_mib = ? WHERE id = ?').run(project, storageMiB, id);
+    } else {
+      db.prepare('UPDATE instances SET storage_mib = ? WHERE id = ?').run(storageMiB, id);
+    }
     if (runtime === 'whatsapp') {
       db.prepare('INSERT INTO session_keys VALUES (?, ?)').run(id, randomBytes(32).toString('base64'));
     }

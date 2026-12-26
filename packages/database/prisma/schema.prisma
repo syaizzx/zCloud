@@ -83,10 +83,14 @@ model User {
   role            UserRole   @default(CUSTOMER)
   status          UserStatus @default(ACTIVE)
   emailVerifiedAt DateTime?
+  emailVerificationRequired Boolean @default(false)
+  totpSecret      String?
+  totpLastStep    Int?
   createdAt       DateTime   @default(now())
   updatedAt       DateTime   @updatedAt
 
   passwordResets PasswordReset[]
+  emailVerification EmailVerification?
   sessions      Session[]
   trialClaim    TrialClaim?
   orders        Order[]
@@ -125,6 +129,16 @@ model PasswordReset {
   @@index([userId])
   @@index([expiresAt])
   @@map("password_resets")
+}
+
+model EmailVerification {
+  tokenHash String   @id
+  userId    String   @unique
+  expiresAt DateTime
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+  @@map("email_verifications")
 }
 
 model Plan {

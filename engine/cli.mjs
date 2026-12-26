@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { allocation, atomic, getInstance, getNode, openStore, reserve, saveNode, savePlan, setDesired, setParked } from './store.mjs';
-import { applyDesired, containerId, docker, inspectContainer, physicalCapacity, requireNodeEngine, replaceRuntime, resources, runtimeImage } from './docker.mjs';
+import { applyDesired, configureDisk, containerId, docker, inspectContainer, physicalCapacity, prepareSessionVolume, requireNodeEngine, replaceRuntime, resources, runtimeImage } from './docker.mjs';
 
 const help = `zCloud node engine (akses operator Docker)
   node set ID --cpu-milli NUM --memory-mib NUM
@@ -19,6 +19,7 @@ const help = `zCloud node engine (akses operator Docker)
   node backup
   node scope
   instance create ID --plan ID [--runtime whatsapp|smoke]
+  instance prepare-storage ID
   instance list
   instance status|stats|logs|start|stop|restart ID
   instance delete ID --yes
@@ -126,6 +127,7 @@ async function main(argv) {
   process.umask(0o077);
   const db = openStore(path);
   try {
+    if (group === 'node' && action === 'check-storage' && !raw.length) return configureDisk('check');
     if (group === 'node' && action === 'scope' && !raw.length) {
       const node = getNode(db);
       requireNodeEngine(node);
@@ -221,6 +223,7 @@ async function main(argv) {
       const expected = identity ? { identity,
         cpu: amount(process.env.ZCLOUD_ORDER_CPU, 'CPU millicore', 1),
         memory: amount(process.env.ZCLOUD_ORDER_MEMORY, 'RAM MiB', 16),
+        storage: amount(process.env.ZCLOUD_ORDER_STORAGE ?? '1024', 'Disk MiB', 1),
       } : undefined;
       const runtime = runtimeName(options.runtime);
       const node = getNode(db);
@@ -231,6 +234,16 @@ async function main(argv) {
       docker(['image', 'inspect', runtimeImage(runtime), '--format', '{{.Id}}']);
       reserve(db, options.identifier, id(options.plan, 'Paket'), runtime, expected);
       return show(reconcile(db, options.identifier, identity));
+    }
+    if (group === 'instance' && action === 'prepare-storage') {
+      const { identifier } = args(raw);
+      return atomic(db, () => {
+        const node = getNode(db);
+        requireNodeEngine(node);
+        const row = getInstance(db, identifier);
+        if (row.desired === 'deleting') throw new Error('Instance sedang dihapus.');
+        return show({ volume: prepareSessionVolume(node, row) });
+      });
     }
     if (group === 'instance' && ['park', 'resume'].includes(action)) {
       const { identifier } = args(raw);
