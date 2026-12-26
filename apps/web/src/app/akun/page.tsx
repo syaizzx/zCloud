@@ -3,10 +3,12 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { toDataURL } from 'qrcode';
+import { OAuthButtons, oauthMessage, type OAuthProvider } from '@/components/oauth-buttons';
 import { AppShell } from '@/components/app-shell';
 import { panelRequest, type PanelUser } from '@/lib/instances';
 
 type Security = { user: PanelUser & { emailVerifiedAt: string | null }; twoFactor: boolean; available: boolean; required: boolean };
+type Connections = { fresh: boolean; providers: Array<OAuthProvider & { enabled: boolean; linked: boolean }> };
 type Enrollment = { challenge: string; secret: string; uri: string };
 
 const inputClass = 'w-full rounded-xl border border-slate-300 p-2.5 text-sm';
@@ -17,6 +19,8 @@ export default function AccountPage() {
   const [security, setSecurity] = useState<Security>();
   const [enrollment, setEnrollment] = useState<(Enrollment & { image: string })>();
   const [enrollmentToken, setEnrollmentToken] = useState('');
+  const [connections, setConnections] = useState<Connections>();
+  const [oauthNotice, setOauthNotice] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -30,6 +34,15 @@ export default function AccountPage() {
       });
     return () => controller.abort();
   }, [router]);
+
+  useEffect(() => {
+    setOauthNotice(oauthMessage(new URLSearchParams(window.location.search).get('oauth')) ?? '');
+    if (security?.user.role !== 'CUSTOMER') return;
+    const controller = new AbortController();
+    panelRequest<Connections>('/api/account/connections', { signal: controller.signal })
+      .then(setConnections).catch(() => { if (!controller.signal.aborted) setConnections(undefined); });
+    return () => controller.abort();
+  }, [security?.user.role]);
 
   async function submit(event: FormEvent<HTMLFormElement>, action: 'password' | 'totp-prepare' | 'totp-confirm') {
     event.preventDefault();
@@ -65,6 +78,7 @@ export default function AccountPage() {
   return (
     <AppShell userName={security?.user.name ?? 'zCloud'} userEmail={security?.user.email ?? ''} operator={security?.user.role === 'ADMIN'} enrollment={setupRequired}>
       <h1 className="zc-title">{setupRequired ? 'Aktivasi 2FA operator' : 'Keamanan akun'}</h1>
+      {oauthNotice && <p role="status" className="mt-3 text-sm zc-accent">{oauthNotice}</p>}
       {error && <p role="alert" className="mt-3 text-sm text-rose-800">{error}</p>}
       {security && <div className="mt-4 grid gap-4 lg:grid-cols-2">
         {!setupRequired && <form onSubmit={event => void submit(event, 'password')} className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5">
@@ -75,6 +89,16 @@ export default function AccountPage() {
           {security.twoFactor && <label className="grid gap-1 text-sm">Kode authenticator<input className={inputClass} name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required /></label>}
           <button className={buttonClass} disabled={busy}>Simpan kata sandi</button>
         </form>}
+        {!!connections?.providers.length && <section className="zc-card space-y-3 p-5">
+          <h2 className="font-semibold">Koneksi akun</h2>
+          <p className="zc-muted text-sm">Tautkan akun dengan email terverifikasi yang sama.</p>
+          {connections.providers.filter(provider => provider.linked).map(provider => (
+            <p className="zc-muted text-sm" key={provider.id}>{provider.label} tertaut{!provider.enabled && ' · Login sementara dinonaktifkan'}</p>
+          ))}
+          {connections.fresh ? <OAuthButtons intent="link" providers={connections.providers.filter(provider => provider.enabled && !provider.linked)} />
+            : connections.providers.some(provider => provider.enabled && !provider.linked) &&
+              <p className="zc-muted text-sm">Masuk ulang untuk menautkan provider.</p>}
+        </section>}
         {security.user.role === 'ADMIN' && <section className="zc-card space-y-3 p-5">
           <h2 className="font-semibold">Autentikasi dua faktor</h2>
           {security.twoFactor ? <p className="text-sm text-emerald-700">2FA aktif</p> : security.available ?

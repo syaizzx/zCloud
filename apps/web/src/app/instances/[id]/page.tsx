@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { ArrowLeft, MessageCircle, Play, RefreshCw, RotateCcw, Square, Terminal, QrCode, Smartphone } from 'lucide-react';
 import { toDataURL } from 'qrcode';
+import { ResourceCharts, type ResourceSample } from '@/components/resource-charts';
 import { AppShell } from '@/components/app-shell';
 import { StatusBadge } from '@/components/status-badge';
 import { formatCpu, formatRam } from '@/lib/format';
@@ -43,6 +44,8 @@ function InstanceControl({ id }: { id: string }) {
   const url = `/api/instances/${encodeURIComponent(id)}`;
   const [data, setData] = useState<InstanceDetails>();
   const [tab, setTab] = useState<'console' | 'whatsapp'>('console');
+  const [history, setHistory] = useState<ResourceSample[]>();
+  const [historyError, setHistoryError] = useState('');
   const [logs, setLogs] = useState('');
   const [logError, setLogError] = useState('');
   const [refreshError, setRefreshError] = useState('');
@@ -75,6 +78,16 @@ function InstanceControl({ id }: { id: string }) {
     }
   }, [router, url]);
   usePolling(refresh, 6000, !action, revision);
+
+  const refreshHistory = useCallback(async (signal: AbortSignal) => {
+    try {
+      const result = await panelRequest<{ usage: ResourceSample[] }>(`${url}/metrics`, { signal });
+      if (!signal.aborted) { setHistory(result.usage); setHistoryError(''); }
+    } catch (reason) {
+      if (!signal.aborted) setHistoryError((reason as Error).message);
+    }
+  }, [url]);
+  usePolling(refreshHistory, 20_000, Boolean(data?.instance));
 
   const refreshLogs = useCallback(async (signal: AbortSignal) => {
     try {
@@ -180,6 +193,9 @@ function InstanceControl({ id }: { id: string }) {
           </div>
           <Resource title="CPU" value={data.usage?.CPUPerc} limit={cpu ? formatCpu(cpu) : '—'} percentage={cpu ? Math.min(100, cpuUsed * 1000 / cpu) : 0} />
           <Resource title="RAM" value={data.usage?.MemUsage} limit={memory ? formatRam(memory) : '—'} percentage={Math.min(100, memUsed)} />
+        </div>
+        <div className="mb-6">
+          <ResourceCharts title="Riwayat resource instance" usage={history} error={historyError} cpuLimit={cpu} memoryLimit={memory} />
         </div>
         <div className="flex gap-2 border-b border-slate-200" aria-label="Pengelolaan instance">
           <button aria-pressed={tab === 'console'} className={`${pill} flex items-center gap-2 ${tab === 'console' ? 'bg-blue-50 text-[#1948c8]' : 'text-slate-600'}`} onClick={() => setTab('console')}><Terminal className="h-4 w-4" /> Konsol</button>

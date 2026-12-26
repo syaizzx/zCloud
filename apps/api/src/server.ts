@@ -1,9 +1,10 @@
+import { oauthProviders, registerOAuth } from './lib/oauth.js';
 import { emailVerificationRequired, isAccountEmail, registerEmailVerification, sendVerification, verifyNotice, verifiedAccount } from './lib/email-verification.js';
 import { registerAccountSecurity } from './lib/account-security.js';
 import { consumeTotp, ENROLLMENT_TTL_MS, OPERATOR_SESSION_MS, totpEnabled } from './lib/totp.js';
 import { readAuthPolicy, registerOperatorAuth } from './lib/operator-auth.js';
 import { registerPasswordReset } from './lib/password-reset.js';
-import { lockSubscription } from './lib/subscriptions.js';
+import { lockSubscription, requestTrial } from './lib/subscriptions.js';
 import { randomUUID } from 'node:crypto';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
@@ -32,7 +33,9 @@ import {
 const port = Number(process.env.API_PORT ?? 4000);
 const host = process.env.API_HOST ?? '0.0.0.0';
 
-const app = Fastify({ logger: true, bodyLimit: 16_384 });
+const app = Fastify({ logger: { serializers: {
+  req(request: FastifyRequest) { return { method: request.method, url: request.url?.split('?')[0] }; },
+} }, bodyLimit: 16_384 });
 await app.register(cookie);
 
 const fallbackPlans = [
@@ -98,7 +101,9 @@ app.get('/healthz', async (_request, reply) => {
 });
 
 app.get('/api/auth/config', async () => ({ enabled: authEnabled, origin: authOrigin,
-  registrationEnabled: authEnabled && (await readAuthPolicy()).registrationEnabled }));
+  registrationEnabled: authEnabled && (await readAuthPolicy()).registrationEnabled,
+  providers: oauthProviders().filter(provider => provider.enabled).map(({ id, label }) => ({ id, label })),
+}));
 
 app.setErrorHandler((error, request, reply) => {
   if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
@@ -111,14 +116,6 @@ app.setErrorHandler((error, request, reply) => {
   request.log.error(error);
   return reply.code(500).send({ error: 'Terjadi kesalahan pada server.' });
 });
-
-async function requestTrial(tx: Prisma.TransactionClient, userId: string, planId: string) {
-  const subscription = await tx.subscription.create({
-    data: { userId, planId, label: 'Trial Play', status: 'PENDING' },
-  });
-  await tx.trialClaim.create({ data: { userId, subscriptionId: subscription.id, status: 'PENDING' } });
-  return subscription;
-}
 
 app.get('/api/plans', async () => {
   try {
@@ -476,7 +473,8 @@ app.get('/api/operator/overview', async (request, reply) => {
 registerEmailVerification(app);
 registerPasswordReset(app);
 registerAccountSecurity(app, request => getSession(request, true));
-registerOperatorAuth(app, getSession);
+registerOAuth(app, getSession);
+registerOperatorAuth(app, getSession, oauthProviders);
 registerManagedInstances(app, getSession);
 const wakeProvisioning = startProvisioning(app);
 registerCheckout(app, wakeProvisioning);

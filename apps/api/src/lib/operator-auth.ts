@@ -15,7 +15,7 @@ export function readAuthPolicy() {
   return prisma.authPolicy.findUniqueOrThrow({ where: { id: policyId } });
 }
 
-export function registerOperatorAuth(app: FastifyInstance, getSession: OperatorLookup) {
+export function registerOperatorAuth(app: FastifyInstance, getSession: OperatorLookup, providers: () => unknown[]) {
   app.get<{ Querystring: { q?: string; page?: string } }>('/api/operator/auth', async (request, reply) => {
     const session = await getSession(request);
     if (session?.user.role !== 'ADMIN') return reply.code(session ? 403 : 401).send({ error: 'Akses operator diperlukan.' });
@@ -32,7 +32,7 @@ export function registerOperatorAuth(app: FastifyInstance, getSession: OperatorL
       }),
     ]);
     return {
-      registrationEnabled: policy.registrationEnabled, emailVerificationRequired, mailConfigured,
+      registrationEnabled: policy.registrationEnabled, emailVerificationRequired, mailConfigured, providers: providers(),
       customers: customers.slice(0, pageSize), hasMore: customers.length > pageSize,
     };
   });

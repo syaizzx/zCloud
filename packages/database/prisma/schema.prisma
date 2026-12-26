@@ -94,6 +94,7 @@ model User {
   passwordResets PasswordReset[]
   emailVerification EmailVerification?
   sessions      Session[]
+  oauthIdentities OAuthIdentity[]
   trialClaim    TrialClaim?
   orders        Order[]
   subscriptions Subscription[]
@@ -129,6 +130,42 @@ model AuthPolicy {
   registrationEnabled  Boolean @default(true)
 
   @@map("auth_policy")
+}
+
+model OAuthIdentity {
+  provider  String
+  subject   String
+  userId    String
+  createdAt DateTime @default(now())
+  user      User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([provider, subject])
+  @@unique([userId, provider])
+  @@map("oauth_identities")
+}
+
+model OAuthFlow {
+  stateHash   String   @id
+  provider    String
+  verifier    String
+  intent      String
+  sessionId   String?
+  trial       Boolean  @default(false)
+  expiresAt   DateTime
+
+  @@index([expiresAt])
+  @@map("oauth_flows")
+}
+
+model ResourceSample {
+  series     String
+  sampledAt  DateTime
+  cpuMilli   Float
+  memoryMiB  Float
+
+  @@id([series, sampledAt])
+  @@index([sampledAt])
+  @@map("resource_samples")
 }
 
 model PasswordReset {
@@ -292,6 +329,7 @@ model Payment {
 
   @@unique([provider, externalId])
   @@index([invoiceId, status])
+  @@index([status, paidAt])
   @@map("payments")
 }
 

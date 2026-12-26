@@ -50,6 +50,28 @@ export function resources(node, row) {
   return { name, volume: `${name}-session`, network: `${name}-net`, filters, labels };
 }
 
+export function collectUsage(node, rows) {
+  requireNodeEngine(node);
+  const identities = new Map(rows.map(row => [resources(node, row).name, row.identity]));
+  const active = docker(['container', 'ls', '--filter', `label=${ownerLabel}=${node.scope}`, '--format', '{{.Names}}']);
+  const names = active ? active.split('\n').filter(name => identities.has(name)) : [];
+  const samples = [];
+  for (let start = 0; start < names.length; start += 100) {
+    const output = docker(['container', 'stats', '--no-stream', '--format', '{{json .}}', ...names.slice(start, start + 100)]);
+    for (const line of output.split('\n').filter(Boolean)) {
+      const { Name, CPUPerc, MemUsage } = JSON.parse(line);
+      const cpuMilli = /^\d+(?:\.\d+)?%$/.test(CPUPerc) ? Number.parseFloat(CPUPerc) * 10 : NaN;
+      const used = /^(\d+(?:\.\d+)?)\s*(B|[kKMGT]i?B)\s*(?:\/|$)/.exec(MemUsage);
+      const units = { B: 1, kB: 1e3, KB: 1e3, MB: 1e6, GB: 1e9, TB: 1e12, KiB: 1024, MiB: MIB, GiB: 1024 ** 3, TiB: 1024 ** 4 };
+      const identity = identities.get(Name);
+      if (identity && used && units[used[2]] && Number.isFinite(cpuMilli)) {
+        samples.push({ identity, cpuMilli, memoryMiB: Number(used[1]) * units[used[2]] / MIB });
+      }
+    }
+  }
+  return { running: names.length, samples };
+}
+
 export function containerId(resource) {
   const result = docker(['container', 'ls', '--all', ...resource.filters, '--format', '{{.ID}}']);
   if (result.includes('\n')) throw new Error('Lebih dari satu container ditemukan untuk instance ini.');

@@ -4,6 +4,8 @@ import { useCallback, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Activity, ArrowUpRight, Link2, Server, ShieldCheck } from 'lucide-react';
+import { ResourceCharts, type ResourceSample } from '@/components/resource-charts';
+import { RevenueChart, type RevenuePoint } from '@/components/revenue-chart';
 import { AppShell } from '@/components/app-shell';
 import { OperatorReviews, type ReviewQueue } from '@/components/operator-reviews';
 import { StatusBadge } from '@/components/status-badge';
@@ -30,6 +32,8 @@ interface Inventory {
 export default function OperatorPanel() {
   const router = useRouter();
   const [metrics, setMetrics] = useState<Overview>();
+  const [history, setHistory] = useState<{ usage: ResourceSample[]; revenue: RevenuePoint[] }>();
+  const [historyError, setHistoryError] = useState('');
   const [inventory, setInventory] = useState<Inventory>();
   const [reviews, setReviews] = useState<ReviewQueue>();
   const [loadError, setLoadError] = useState('');
@@ -56,13 +60,23 @@ export default function OperatorPanel() {
       if (signal.aborted) return;
       const failure = reason as Error & { status?: number };
       if (failure.status === 401 || failure.status === 403) {
-        setMetrics(undefined); setInventory(undefined); setReviews(undefined);
+        setMetrics(undefined); setInventory(undefined); setReviews(undefined); setHistory(undefined);
       }
       if (failure.status === 401) router.replace('/masuk?next=/panel');
       else setLoadError(failure.message);
     }
   }, [router]);
   usePolling(load, 8000, !busy);
+
+  const loadMetrics = useCallback(async (signal: AbortSignal) => {
+    try {
+      const result = await panelRequest<{ usage: ResourceSample[]; revenue: RevenuePoint[] }>('/api/operator/metrics', { signal });
+      if (!signal.aborted) { setHistory(result); setHistoryError(''); }
+    } catch (reason) {
+      if (!signal.aborted) setHistoryError((reason as Error).message);
+    }
+  }, []);
+  usePolling(loadMetrics, 30_000, Boolean(metrics));
 
   async function decide(resource: 'trial' | 'invoice', id: string, decision: 'approve' | 'reject') {
     setBusy(true);
@@ -136,6 +150,11 @@ export default function OperatorPanel() {
             </div>)}
           </div> : <p className="zc-muted mt-3 text-sm">Kapasitas node belum tersedia.</p>}
         </section>}
+        <div className="mb-6 grid gap-5">
+          <ResourceCharts title="Pemakaian bot di node" usage={history?.usage} error={historyError}
+            cpuLimit={inventory?.node?.cpuMilli} memoryLimit={inventory?.node?.memoryMiB} />
+          {history && <RevenueChart revenue={history.revenue} />}
+        </div>
         {reviews && <OperatorReviews queue={reviews} busy={busy} decide={decide} />}
         {metrics.refunds?.length > 0 && (
           <section className="mb-4 zc-card p-4 sm:p-5">
