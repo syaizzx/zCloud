@@ -72,12 +72,64 @@ function matchesAmount(value: unknown, expected: number) {
   return typeof value === 'string' && /^\d+(?:\.00)?$/.test(value) && Number(value) === expected;
 }
 
+type PendingPayment = {
+  id: string; externalId: string; amountIDR: number; invoiceId: string;
+  invoice: { orderId: string };
+};
+
+async function verifyPayment(payment: PendingPayment, config: { serverKey: string; production: boolean }) {
+  const host = config.production ? 'api.midtrans.com' : 'api.sandbox.midtrans.com';
+  const verified = await midtrans(config.serverKey, host, `/v2/${encodeURIComponent(payment.externalId)}/status`);
+  if (verified.order_id !== payment.externalId || verified.currency !== 'IDR' ||
+      !matchesAmount(verified.gross_amount, payment.amountIDR)) throw new Error('Status Midtrans tidak sesuai invoice.');
+  const paid = verified.transaction_status === 'settlement' ||
+    (verified.transaction_status === 'capture' && verified.fraud_status === 'accept');
+  if (!paid) return false;
+  const paidAt = new Date();
+  const changed = await prisma.$transaction(async tx => {
+    const settled = await tx.payment.updateMany({ where: { id: payment.id, status: 'PENDING' }, data: { status: 'SETTLED', paidAt } });
+    if (!settled.count) return false;
+    await tx.invoice.update({ where: { id: payment.invoiceId }, data: { status: 'PAID', paidAt } });
+    await tx.order.update({ where: { id: payment.invoice.orderId }, data: { status: 'PAID' } });
+    await tx.auditLog.create({ data: { action: 'billing.payment.settled', targetType: 'Invoice', targetId: payment.invoiceId } });
+    return true;
+  });
+  return changed;
+}
+
 export function registerCheckout(app: FastifyInstance, wakeProvisioning: () => void) {
+  let polling = false;
+  let closed = false;
+  async function reconcile() {
+    if (polling) return;
+    polling = true;
+    try {
+      const config = await readMidtrans();
+      if (!config) return;
+      const payments = await prisma.payment.findMany({
+        where: { provider: 'midtrans', status: 'PENDING' },
+        include: { invoice: { select: { orderId: true } } }, orderBy: { updatedAt: 'asc' }, take: 10,
+      });
+      for (const payment of payments) {
+        if (closed) break;
+        try {
+          if (await verifyPayment(payment, config)) wakeProvisioning();
+        } catch {
+          app.log.warn({ paymentId: payment.id }, 'Pemeriksaan ulang Midtrans belum berhasil.');
+        }
+        await prisma.payment.updateMany({ where: { id: payment.id, status: 'PENDING' }, data: { updatedAt: new Date() } });
+      }
+    } catch { app.log.warn('Pemeriksaan ulang pembayaran tertunda.'); }
+    finally { polling = false; }
+  }
+  const timer = setInterval(() => { void reconcile(); }, 60_000);
+  timer.unref();
+  app.addHook('onClose', async () => { closed = true; clearInterval(timer); });
+
   app.post<{ Body: Record<string, unknown> }>('/api/billing/webhooks/midtrans', async (request, reply) => {
     const config = await readMidtrans();
     if (!config) return reply.code(404).send();
     const key = config.serverKey;
-    const apiHost = config.production ? 'api.midtrans.com' : 'api.sandbox.midtrans.com';
     const { order_id, status_code, gross_amount, signature_key } = request.body ?? {};
     if (typeof order_id !== 'string' || !/^[A-Za-z0-9-]{1,50}$/.test(order_id) ||
         typeof status_code !== 'string' || !/^\d{3}$/.test(status_code) ||
@@ -94,26 +146,8 @@ export function registerCheckout(app: FastifyInstance, wakeProvisioning: () => v
     if (!payment) return reply.code(404).send();
     if (!matchesAmount(gross_amount, payment.amountIDR)) return reply.code(400).send();
     if (payment.status === 'SETTLED') return { ok: true };
-
-    const verified = await midtrans(key, apiHost, `/v2/${encodeURIComponent(order_id)}/status`);
-    if (verified.order_id !== order_id || verified.currency !== 'IDR' ||
-        !matchesAmount(verified.gross_amount, payment.amountIDR)) return reply.code(400).send();
-    const paid = verified.transaction_status === 'settlement' ||
-      (verified.transaction_status === 'capture' && verified.fraud_status === 'accept');
-    if (!paid) return { ok: true };
-
-    const paidAt = new Date();
-    await prisma.$transaction(async tx => {
-      const settled = await tx.payment.updateMany({
-        where: { id: payment.id, status: 'PENDING' },
-        data: { status: 'SETTLED', paidAt },
-      });
-      if (!settled.count) return;
-      await tx.invoice.update({ where: { id: payment.invoiceId }, data: { status: 'PAID', paidAt } });
-      await tx.order.update({ where: { id: payment.invoice.orderId }, data: { status: 'PAID' } });
-      await tx.auditLog.create({ data: { action: 'billing.payment.settled', targetType: 'Invoice', targetId: payment.invoiceId } });
-    });
-    wakeProvisioning();
+    const settled = await verifyPayment(payment, config);
+    if (settled) wakeProvisioning();
     return { ok: true };
   });
 }

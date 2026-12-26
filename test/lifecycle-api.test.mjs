@@ -45,6 +45,7 @@ test('paid renewal preserves customer data; operator enrollment and access contr
     if (action === 'list') return send([]);
     if (action === 'capacity') return send({
       node: { name: 'lokal', cpu_milli: 1500, memory_mib: 3072 },
+      available: { cpu_milli: 1000, memory_mib: 2560 },
       physical: { engine_id: 'fixture-engine', cpu_milli: 2000, memory_mib: 4096 },
       allocated: { cpu_milli: 500, memory_mib: 512, instances: 1 },
     });
