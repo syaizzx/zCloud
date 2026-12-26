@@ -48,3 +48,73 @@ export function instanceFiles(dataDir) {
 Jika proyek menggunakan database eksternal, pertahankan pengaturan koneksi di proyek bot dan sediakan database serta kredensial terpisah untuk tiap instance. Database panel digunakan untuk akun, paket, dan tagihan. Simpan token, kata sandi database, dan file sesi di luar folder kode yang dibangun ke image.
 
 Kode baru dari folder ini digunakan ketika container baru dibuat. Restart biasa menjalankan kembali container yang sama. Data lokal di `dataDir` tetap tersedia selama volume instance dipertahankan.
+
+## Contoh integrasi Ryzumi WA Bot V2
+
+Contoh ini mengikuti struktur [Ryzumi WA Bot V2 pada commit `dc720f3`](https://github.com/ShirokamiRyzen/Ryzumi-WABot-V2/tree/dc720f3404b2d98c8af082a34dfcce8a2ab127a8). Mulai dari satu command, lalu uji fitur satu per satu pada instance baru.
+
+### Siapkan proyek dan datanya
+
+1. Taruh salinan proyek di `bot/ryzumi/`. Pertahankan struktur `plugins/`, `middlewares/`, `libs/`, `assets/`, `databases/`, dan `config.js` agar impor relatif proyek tetap berfungsi. Biarkan `bot/index.mjs` menjadi penghubung ke zCloud. File `ryzumi/index.js` dipakai sebagai acuan saat memindahkan inisialisasi database dan event. [Struktur proyek](https://github.com/ShirokamiRyzen/Ryzumi-WABot-V2/tree/dc720f3404b2d98c8af082a34dfcce8a2ab127a8)
+2. Tambahkan dependensi yang diperlukan ke `bot/package.json` dan buat lockfile dengan `npm install` dari folder `bot/`. zCloud memasang dependensi dari manifest tersebut. Verifikasi dependensi yang memerlukan komponen native atau program tambahan pada image VPS. Driver SQLite Ryzumi, misalnya, perlu tersedia di image sebelum contoh di bawah dapat dijalankan. [Dependensi proyek](https://github.com/ShirokamiRyzen/Ryzumi-WABot-V2/blob/dc720f3404b2d98c8af082a34dfcce8a2ab127a8/package.json)
+3. Di `bot/ryzumi/middlewares/handler.js`, arahkan pemuat plugin ke folder proyek dengan `fileURLToPath(new URL('../plugins/', import.meta.url))`. Impor `fileURLToPath` dari `node:url`. Terapkan pola path relatif terhadap modul juga untuk aset yang sebelumnya dicari dari direktori kerja. File sementara bisa ditulis ke `/tmp`. [Pemuat plugin](https://github.com/ShirokamiRyzen/Ryzumi-WABot-V2/blob/dc720f3404b2d98c8af082a34dfcce8a2ab127a8/middlewares/handler.js)
+4. Untuk contoh SQLite, ubah `storage` di `bot/ryzumi/databases/connector.js` menjadi `join(process.env.RYZUMI_DATA_DIR, 'ryzumi_wa.sqlite')`, dengan `join` dari `node:path`. Jika fitur backup dipakai, arahkan sumber dan hasil backup ke direktori data yang sama. Siapkan `ryzumi-config.json` di `dataDir` setiap instance dengan `ownerNumber` milik operator bot itu dan `botName` jika diinginkan. Pengaturan ini diisi oleh operator di volume instance. [Konektor database](https://github.com/ShirokamiRyzen/Ryzumi-WABot-V2/blob/dc720f3404b2d98c8af082a34dfcce8a2ab127a8/databases/connector.js)
+
+### Hubungkan command dan tombol
+
+Contoh isi `dataDir/ryzumi-config.json` untuk satu instance:
+
+```json
+{
+  "ownerNumber": "+628123456789",
+  "botName": "Bot Toko"
+}
+```
+
+Setelah langkah di atas disiapkan, pola adapter ini meneruskan pesan mentah ke pembaca pesan Ryzumi. Pembaca pesan itu juga diperlukan saat pengguna menekan tombol atau memilih item daftar karena responsnya bisa membawa ID pilihan tanpa teks chat.
+
+```js
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+let ready;
+
+async function initialize(dataDir) {
+  const settings = JSON.parse(await readFile(join(dataDir, 'ryzumi-config.json'), 'utf8'));
+  if (!/^\+?[1-9][0-9]{6,14}$/.test(settings.ownerNumber ?? '')) {
+    throw new Error('Isi ownerNumber dengan nomor internasional khusus instance.');
+  }
+
+  process.env.RYZUMI_DATA_DIR = dataDir;
+  process.env.DB_DRIVER = 'sqlite3';
+  process.env.OWNER_NUMBER = settings.ownerNumber.replace(/^\+/, '');
+  process.env.BOT_NAME = settings.botName || 'Ryzumi';
+
+  const { default: database } = await import('./ryzumi/databases/connector.js');
+  const { default: handleMessage } = await import('./ryzumi/middlewares/handler.js');
+  const { extractMessageData } = await import('./ryzumi/libs/adapter/messageAdapter.js');
+  const { default: Setting } = await import('./ryzumi/databases/orm/Setting.js');
+  await database.authenticate();
+  await database.sync();
+  await Setting.findOrCreate({ where: { id: 1 } });
+  return { handleMessage, extractMessageData };
+}
+
+export async function onMessage({ socket, message, dataDir }) {
+  if (!message.message) return;
+  ready ??= initialize(dataDir).catch(error => {
+    ready = undefined;
+    throw error;
+  });
+  const { handleMessage, extractMessageData } = await ready;
+  await handleMessage(socket, message, extractMessageData(message, socket));
+}
+```
+
+Di instance uji, kirim `.menu` dari nomor yang diizinkan dan berbeda dari nomor bot, lalu pilih satu item. Periksa apakah menu terkirim dan apakah ID pilihan memicu command yang benar. Format tombol bawaan proyek bisa memerlukan penyesuaian pada fungsi pengirim pesan yang dipakai instance. [Plugin menu](https://github.com/ShirokamiRyzen/Ryzumi-WABot-V2/blob/dc720f3404b2d98c8af082a34dfcce8a2ab127a8/plugins/main/main-menu.js) · [Pembaca respons tombol](https://github.com/ShirokamiRyzen/Ryzumi-WABot-V2/blob/dc720f3404b2d98c8af082a34dfcce8a2ab127a8/libs/adapter/messageUnwrapper.js)
+
+### Sambungkan welcome grup
+
+Welcome Ryzumi dipicu oleh event `group-participants.update`. zCloud saat ini meneruskan pesan masuk ke `onMessage`. Untuk menjalankan welcome, tambahkan penerusan event anggota dari koneksi aktif setiap kali runtime membentuk koneksi, lalu panggil `onParticipantsUpdate(socket, update)` pada plugin welcome setelah database instance siap. Listener dipasang sekali per koneksi agar welcome tetap berfungsi setelah reconnect dan tidak terkirim ganda saat pesan biasa masuk. [Pengirim event di proyek asal](https://github.com/ShirokamiRyzen/Ryzumi-WABot-V2/blob/dc720f3404b2d98c8af082a34dfcce8a2ab127a8/index.js#L246-L253) · [Plugin welcome](https://github.com/ShirokamiRyzen/Ryzumi-WABot-V2/blob/dc720f3404b2d98c8af082a34dfcce8a2ab127a8/plugins/group/group-welcome-leave.js)
+
+Setelah event tersambung, jalankan `.enable welcome` dari akun admin di grup uji dan undang satu anggota. Pastikan pengaturan grup tersimpan di database instance tersebut. Untuk welcome bergambar, isi konfigurasi layanan gambar yang dipakai plugin. Fitur panggilan, sinkronisasi grup ketika koneksi dibuka, dan tugas terjadwal juga mengikuti event atau inisialisasinya masing-masing. [Pengaturan fitur grup](https://github.com/ShirokamiRyzen/Ryzumi-WABot-V2/blob/dc720f3404b2d98c8af082a34dfcce8a2ab127a8/plugins/misc/misc-enable-disable.js#L98-L116)
