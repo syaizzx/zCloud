@@ -131,9 +131,12 @@
   .zc-shell:not(.zc-shell-compact) { grid-template-columns: 15.5rem minmax(0, 1fr); grid-template-rows: 1fr; }
   .zc-shell:not(.zc-shell-compact) .zc-topbar { display: none; }
   .zc-sidebar {
+    display: block; align-self: stretch; min-width: 0;
+    background: var(--zc-card); border-right: 1px solid var(--zc-line);
+  }
+  .zc-sidebar-inner {
     display: flex; flex-direction: column; gap: 1.85rem; position: sticky; top: 0; overflow-y: auto;
-    height: 100dvh; min-width: 0; padding: 1.4rem .85rem; background: var(--zc-card);
-    border-right: 1px solid var(--zc-line); backdrop-filter: blur(20px);
+    height: 100dvh; padding: 1.4rem .85rem;
   }
   .zc-sidebar .zc-brand { padding-inline: .4rem; }
   .zc-sidebar-user { display: flex; align-items: center; gap: .55rem; margin-top: auto; padding: .7rem .3rem; border-top: 1px solid var(--zc-line); }

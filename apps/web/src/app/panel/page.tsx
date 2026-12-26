@@ -24,7 +24,10 @@ interface Overview {
 
 interface Inventory {
   agentOnline: boolean;
-  node?: { name: string; cpuMilli: number; memoryMiB: number; allocatedCpuMilli: number; allocatedMemoryMiB: number; instances: number } | null;
+  node?: {
+    name: string; cpuMilli: number; memoryMiB: number; allocatedCpuMilli: number; allocatedMemoryMiB: number; instances: number;
+    host?: { cpuMilli: number; memoryMiB: number } | null;
+  } | null;
   unassigned: { engineId: string; runtime: string; cpuMilli: number; memoryMiB: number }[];
   assigned: Array<Instance & { owner: { name: string; email: string }; desired: string | null }>;
 }
@@ -116,7 +119,7 @@ export default function OperatorPanel() {
           <p className="zc-muted mt-2 text-sm">Pantau kapasitas VPS, pengajuan, dan instance pelanggan.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {inventory && <StatusBadge label={inventory.agentOnline ? 'Agent terhubung' : 'Agent belum terhubung'} tone={inventory.agentOnline ? 'ok' : 'warn'} />}
+          {inventory && <StatusBadge label={inventory.node ? 'Agent terhubung' : inventory.agentOnline ? 'Kapasitas Docker tidak tersedia' : 'Agent belum terhubung'} tone={inventory.node ? 'ok' : 'warn'} />}
           {metrics && <Link href="/panel/akses" className="zc-btn"><ShieldCheck size={16} /> Pengguna &amp; Akses <ArrowUpRight size={14} /></Link>}
         </div>
       </header>
@@ -140,12 +143,13 @@ export default function OperatorPanel() {
             <div>
               <h3 className="font-bold">{inventory.node.name}</h3>
               <p className="zc-muted mt-1 text-sm">{inventory.node.instances} instance dialokasikan</p>
+              {inventory.node.host && <p className="zc-muted mt-1 text-xs">Host Docker · {formatCpu(inventory.node.host.cpuMilli)} · {formatRam(inventory.node.host.memoryMiB)}</p>}
             </div>
             {[
               { label: 'CPU', used: inventory.node.allocatedCpuMilli, total: inventory.node.cpuMilli, format: formatCpu },
               { label: 'RAM', used: inventory.node.allocatedMemoryMiB, total: inventory.node.memoryMiB, format: formatRam },
             ].map(({ label, used, total, format }) => <div key={label}>
-              <p className="flex flex-wrap justify-between gap-2 text-sm"><strong>{label}</strong><span className="zc-muted">{format(used)} / {format(total)}</span></p>
+              <p className="flex flex-wrap justify-between gap-2 text-sm"><strong>Alokasi {label}</strong><span className="zc-muted">{format(used)} / {format(total)}</span></p>
               <progress className="mt-2 block h-2 w-full accent-[#245ce3]" aria-label={`Alokasi ${label}`} value={used} max={Math.max(1, total)} />
             </div>)}
           </div> : <p className="zc-muted mt-3 text-sm">Kapasitas node belum tersedia.</p>}

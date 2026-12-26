@@ -64,12 +64,14 @@ export function AppShell({ userName, userEmail, operator, compact, enrollment, c
   return (
     <div className={`zc-surface zc-shell${compact || enrollment ? ' zc-shell-compact' : ''}`}>
       <aside className="zc-sidebar">
-        {brand}
-        {navigation()}
-        <div className="zc-sidebar-user">
-          <div className="zc-avatar" aria-hidden="true">{userName.slice(0, 1).toUpperCase()}</div>
-          <div className="min-w-0"><strong className="block truncate text-sm">{userName}</strong><small className="block truncate zc-muted">{userEmail}</small></div>
-          <ThemeToggle />
+        <div className="zc-sidebar-inner">
+          {brand}
+          {navigation()}
+          <div className="zc-sidebar-user">
+            <div className="zc-avatar" aria-hidden="true">{userName.slice(0, 1).toUpperCase()}</div>
+            <div className="min-w-0"><strong className="block truncate text-sm">{userName}</strong><small className="block truncate zc-muted">{userEmail}</small></div>
+            <ThemeToggle />
+          </div>
         </div>
       </aside>
       <header className="zc-topbar">

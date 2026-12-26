@@ -42,6 +42,12 @@ test('paid renewal preserves customer data; operator enrollment and access contr
       response.writeHead(status, { 'content-type': 'application/json' });
       response.end(JSON.stringify(value));
     };
+    if (action === 'list') return send([]);
+    if (action === 'capacity') return send({
+      node: { name: 'lokal', cpu_milli: 1500, memory_mib: 3072 },
+      physical: { engine_id: 'fixture-engine', cpu_milli: 2000, memory_mib: 4096 },
+      allocated: { cpu_milli: 500, memory_mib: 512, instances: 1 },
+    });
     if (action === 'metrics') return send({ running: 1, samples: [{ identity: 'f'.repeat(32), cpuMilli: 250, memoryMiB: 216 }] });
     if (action === 'provision') {
       if (!instances.has(engineId)) instances.set(engineId, { identity, paired: false, data: '', parked: false });
@@ -194,6 +200,10 @@ test('paid renewal preserves customer data; operator enrollment and access contr
     assert.match(adminLogin.headers.get('set-cookie'), /Max-Age=3600/);
     assert.equal((await authAdmin(loginCode)).status, 401);
     const admin = adminLogin.headers.get('set-cookie').split(';')[0];
+    assert.deepEqual((await get('/api/operator/instances', admin)).node, {
+      name: 'lokal', cpuMilli: 1500, memoryMiB: 3072, host: { cpuMilli: 2000, memoryMiB: 4096 },
+      allocatedCpuMilli: 500, allocatedMemoryMiB: 512, instances: 1,
+    });
     assert.equal((await get('/api/operator/auth', admin)).registrationEnabled, true);
     const registrationPath = '/api/operator/auth/registration';
     const registrationChange = { registrationEnabled: false, password, code: loginCode };
