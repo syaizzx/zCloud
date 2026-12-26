@@ -2,7 +2,15 @@
 
 ## Akun
 
-Operator dapat mengaktifkan authenticator dari **Akun**. Untuk mewajibkan 2FA bagi admin, isi `ZCLOUD_REQUIRE_ADMIN_2FA=true` di `/opt/zcloud/.env` dan jalankan ulang installer. Admin yang belum mengaktifkannya diarahkan ke pengaturan akun setelah login. Simpan backup kunci `ZCLOUD_AUTH_ENCRYPTION_KEY` yang dibuat installer. Kunci itu diperlukan untuk memulihkan konfigurasi 2FA dari backup.
+Operator wajib memakai 2FA untuk membuka panel admin. Masuk dengan akun operator, lalu buka halaman aktivasi yang ditampilkan. Dari folder deployment, buat token aktivasi sekali pakai untuk email operator.
+
+```bash
+sudo docker compose exec -T api node apps/api/dist/admin-enrollment.js admin@contoh.com
+```
+
+Masukkan token di web, pindai QR dengan authenticator, lalu konfirmasi dengan kode enam digit. Token berlaku 15 menit. Setelah aktivasi, masuk ulang dengan kode berikutnya. Pembaruan membatalkan akses operator dari sesi yang dibuat sebelum versi ini. Sesi operator baru berlaku satu jam. Cadangkan kunci `ZCLOUD_AUTH_ENCRYPTION_KEY` bersama database untuk memulihkan konfigurasi 2FA.
+
+Di **Panel Admin → Pengguna & Akses**, operator dapat membuka atau menutup pendaftaran, mencari pelanggan, mencabut sesi, dan mengirim tautan verifikasi atau reset melalui SMTP. Perubahan ini memerlukan kata sandi dan kode authenticator terbaru. Kredensial SMTP tetap di konfigurasi VPS.
 
 Akun baru pada domain HTTPS perlu verifikasi email. Isi `ZCLOUD_SMTP_URL` dan `ZCLOUD_MAIL_FROM` di konfigurasi deployment untuk pengiriman otomatis. Transport mendukung SMTP dengan STARTTLS atau SMTPS. Jika pengiriman email belum dikonfigurasi, operator bisa membuat tautan berikut dari folder deployment dan mengirimnya ke alamat email yang terdaftar.
 

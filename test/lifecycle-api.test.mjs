@@ -25,7 +25,7 @@ async function until(check, timeout = 35_000) {
   throw new Error('Test fixture did not reach its expected state.');
 }
 
-test('paid renewal preserves instance identity and data after expiry; reset is single-use', {
+test('paid renewal preserves customer data; operator enrollment and access controls require fresh verification', {
   skip: !database && 'Set ZCLOUD_TEST_DATABASE_URL to test with PostgreSQL.',
   timeout: 160_000,
 }, async () => {
@@ -88,7 +88,7 @@ test('paid renewal preserves instance identity and data after expiry; reset is s
       body: JSON.stringify(body),
     });
     const get = async (path, cookie) => {
-      const response = await fetch(origin + path, { headers: { cookie } });
+      const response = await fetch(origin + path, { headers: cookie ? { cookie } : {} });
       assert.equal(response.status, 200);
       return response.json();
     };
@@ -113,8 +113,53 @@ test('paid renewal preserves instance identity and data after expiry; reset is s
     const buyerEmail = 'buyer@example.test';
     const buyer = await register(buyerEmail);
     const stranger = await register('other@example.test');
-    const admin = await register('admin@example.test');
-    await db.user.update({ where: { email: 'admin@example.test' }, data: { role: 'ADMIN' } });
+    const formerCustomer = await register('admin@example.test');
+    const adminUser = await db.user.update({ where: { email: 'admin@example.test' }, data: { role: 'ADMIN' } });
+    assert.equal((await fetch(origin + '/api/operator/auth', { headers: { cookie: buyer } })).status, 403);
+    assert.equal((await fetch(origin + '/api/account/security', { headers: { cookie: formerCustomer } })).status, 401);
+
+    const authAdmin = otp => post('/api/auth/login', { email: adminUser.email, password, otp });
+    const setupLogin = await authAdmin();
+    assert.equal(setupLogin.status, 200);
+    assert.equal((await setupLogin.json()).redirectTo, '/akun');
+    const setup = setupLogin.headers.get('set-cookie').split(';')[0];
+    assert.equal((await fetch(origin + '/api/operator/overview', { headers: { cookie: setup } })).status, 401);
+    assert.equal((await post('/api/account/security/totp-prepare', { currentPassword: password }, setup)).status, 403);
+    assert.equal((await post('/api/account/security/password', { currentPassword: password, newPassword: 'blocked-password' }, setup)).status, 403);
+
+    const { stdout: enrollmentOutput } = await run(process.execPath, ['apps/api/dist/admin-enrollment.js', adminUser.email], { env });
+    const enrollmentToken = enrollmentOutput.trim();
+    const enrollment = { currentPassword: password, enrollmentToken };
+    const prep = await post('/api/account/security/totp-prepare', enrollment, setup);
+    assert.equal(prep.status, 200);
+    const { challenge, secret } = await prep.json();
+    const codes = new TOTP({ secret: Secret.fromBase32(secret), algorithm: 'SHA1', period: 30, digits: 6 });
+    if (Date.now() % 30_000 > 28_000) await new Promise(resolve => setTimeout(resolve, 2100));
+    const timestamp = Date.now();
+    const code = codes.generate({ timestamp: timestamp - 30_000 });
+    const confirm = await post('/api/account/security/totp-confirm', { ...enrollment, challenge, code }, setup);
+    assert.equal(confirm.status, 200);
+    assert.equal((await db.user.findUnique({ where: { id: adminUser.id } })).totpEnrollmentHash, null);
+    assert.equal((await fetch(origin + '/api/account/security', { headers: { cookie: setup } })).status, 401);
+    assert.equal((await authAdmin()).status, 401);
+    assert.equal((await authAdmin(code)).status, 401);
+    const loginCode = codes.generate({ timestamp });
+    const adminLogin = await authAdmin(loginCode);
+    assert.equal(adminLogin.status, 200, await adminLogin.clone().text());
+    assert.match(adminLogin.headers.get('set-cookie'), /Max-Age=3600/);
+    assert.equal((await authAdmin(loginCode)).status, 401);
+    const admin = adminLogin.headers.get('set-cookie').split(';')[0];
+    assert.equal((await get('/api/operator/auth', admin)).registrationEnabled, true);
+    const registrationPath = '/api/operator/auth/registration';
+    const registrationChange = { registrationEnabled: false, password, code: loginCode };
+    assert.equal((await post(registrationPath, registrationChange, buyer)).status, 403);
+    assert.equal((await post(registrationPath, registrationChange, admin)).status, 403);
+    const stepUp = codes.generate({ timestamp: timestamp + 30_000 });
+    assert.equal((await post(registrationPath, { ...registrationChange, code: stepUp }, admin)).status, 200);
+    assert.equal((await get('/api/auth/config')).registrationEnabled, false);
+    assert.equal((await post('/api/auth/register', { email: 'blocked@example.test', name: 'Blocked User', password })).status, 403);
+    assert.equal((await post(registrationPath, { ...registrationChange, code: stepUp }, admin)).status, 403);
+    assert.equal((await db.auditLog.count({ where: { actorId: adminUser.id, action: 'auth.registration_closed' } })), 1);
 
     async function place(subscriptionId) {
       const response = await post('/api/billing/orders', { plan: 'starter', subscriptionId, idempotencyKey: randomUUID() }, buyer);
@@ -164,22 +209,6 @@ test('paid renewal preserves instance identity and data after expiry; reset is s
     const purged = await post('/api/billing/orders', { plan: 'starter', subscriptionId: original.id }, buyer);
     assert.equal(purged.status, 409);
 
-    const prep = await post('/api/account/security/totp-prepare', { currentPassword: password }, admin);
-    assert.equal(prep.status, 200);
-    const { challenge, secret } = await prep.json();
-    const codes = new TOTP({ secret: Secret.fromBase32(secret), algorithm: 'SHA1', period: 30, digits: 6 });
-    const timestamp = Date.now();
-    const code = codes.generate({ timestamp });
-    const confirm = await post('/api/account/security/totp-confirm', { currentPassword: password, challenge, code }, admin);
-    assert.equal(confirm.status, 200);
-    assert.equal((await fetch(origin + '/api/operator/overview', { headers: { cookie: admin } })).status, 401);
-    const authAdmin = otp => post('/api/auth/login', { email: 'admin@example.test', password, otp });
-    assert.equal((await authAdmin()).status, 401);
-    assert.equal((await authAdmin(code)).status, 401);
-    const nextCode = codes.generate({ timestamp: timestamp + 30_000 });
-    assert.equal((await authAdmin(nextCode)).status, 200);
-    assert.equal((await authAdmin(nextCode)).status, 401);
-
     const changedPassword = 'changed-fixture-password';
     assert.equal((await post('/api/account/security/password', { currentPassword: password, newPassword: changedPassword }, buyer)).status, 200);
     assert.equal((await fetch(origin + '/api/auth/me', { headers: { cookie: buyer } })).status, 401);
@@ -192,7 +221,15 @@ test('paid renewal preserves instance identity and data after expiry; reset is s
     assert.deepEqual((await Promise.all([reset(), reset()])).map(result => result.status).sort(), [200, 400]);
     assert.equal((await fetch(origin + '/api/auth/me', { headers: { cookie: buyer } })).status, 401);
     assert.equal((await post('/api/auth/login', { email: buyerEmail, password })).status, 401);
-    assert.equal((await post('/api/auth/login', { email: buyerEmail, password: updatedPassword })).status, 200);
+    const renewedLogin = await post('/api/auth/login', { email: buyerEmail, password: updatedPassword });
+    assert.equal(renewedLogin.status, 200);
+    const renewedCookie = renewedLogin.headers.get('set-cookie').split(';')[0];
+    const target = await db.user.findUniqueOrThrow({ where: { email: buyerEmail } });
+    const revokeCode = codes.generate({ timestamp: Math.max(Date.now(), timestamp + 60_000) });
+    assert.equal((await post('/api/operator/auth/revoke-sessions', { customerId: target.id, password, code: revokeCode }, admin)).status, 200);
+    assert.equal((await fetch(origin + '/api/auth/me', { headers: { cookie: renewedCookie } })).status, 401);
+    await db.session.updateMany({ where: { userId: adminUser.id, operatorVerifiedAt: { not: null } }, data: { operatorVerifiedAt: new Date(0) } });
+    assert.equal((await fetch(origin + '/api/operator/overview', { headers: { cookie: admin } })).status, 401);
   } catch (error) {
     throw new Error(output, { cause: error });
   } finally {

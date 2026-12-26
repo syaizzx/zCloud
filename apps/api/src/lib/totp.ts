@@ -5,7 +5,8 @@ import type { Prisma } from '@zcloud/database';
 const configured = process.env.ZCLOUD_AUTH_ENCRYPTION_KEY ?? '';
 const key = /^[a-f0-9]{64}$/i.test(configured) ? Buffer.from(configured, 'hex') : null;
 export const totpEnabled = key !== null;
-export const requireAdminTotp = process.env.ZCLOUD_REQUIRE_ADMIN_2FA === 'true';
+export const OPERATOR_SESSION_MS = 60 * 60_000;
+export const ENROLLMENT_TTL_MS = 15 * 60_000;
 
 function authenticator(secret: Secret, label: string) {
   return new TOTP({ issuer: 'zCloud', label, secret, algorithm: 'SHA1', digits: 6, period: 30 });
@@ -19,12 +20,12 @@ function encrypt(value: string) {
   return Buffer.concat([iv, cipher.getAuthTag(), ciphertext]).toString('base64url');
 }
 
-export function prepareTotp(user: { id: string; email: string }) {
+export function prepareTotp(email: string, enrollment: string) {
   const secret = new Secret({ size: 20 });
   return {
     secret: secret.base32,
-    uri: authenticator(secret, user.email).toString(),
-    challenge: encrypt(JSON.stringify({ id: user.id, secret: secret.base32, expiry: Date.now() + 10 * 60_000 })),
+    uri: authenticator(secret, email).toString(),
+    challenge: encrypt(JSON.stringify({ enrollment, secret: secret.base32, expiry: Date.now() + 10 * 60_000 })),
   };
 }
 
@@ -43,11 +44,11 @@ function validate(secret: string, token: unknown) {
   return delta === null ? null : Math.floor(time / 30_000) + delta;
 }
 
-export function confirmTotp(userId: string, challenge: unknown, code: unknown) {
-  if (typeof challenge !== 'string' || challenge.length > 512 || !totpEnabled) return null;
+export function confirmTotp(enrollment: string, challenge: unknown, code: unknown) {
+  if (typeof challenge !== 'string' || challenge.length > 1024 || !totpEnabled) return null;
   try {
     const payload = JSON.parse(open(challenge));
-    if (payload.id !== userId || payload.expiry <= Date.now()) return null;
+    if (payload.enrollment !== enrollment || payload.expiry <= Date.now()) return null;
     const step = validate(payload.secret, code);
     return step === null ? null : { totpSecret: encrypt(payload.secret), totpLastStep: step };
   } catch { return null; }

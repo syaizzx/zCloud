@@ -41,8 +41,12 @@ export function PasswordSetup({ verification = false }: { verification?: boolean
   }
 
   return (
-    <main className="grid min-h-screen place-items-center bg-slate-100 p-4">
-      <section className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+    <main className="zc-auth">
+      <aside className="zc-auth-wave">
+        <Link href="/" className="zc-brand"><span>z</span><strong>zCloud</strong></Link>
+        <p className="text-4xl font-extrabold tracking-tight sm:text-6xl">{verification ? 'Verifikasi email.' : <>Reset <em className="editorial text-blue-100">kata sandi.</em></>}</p>
+      </aside>
+      <section className="zc-auth-form w-full max-w-lg justify-self-center">
         <h1 className="text-2xl font-semibold">{verification ? 'Verifikasi email' : 'Atur ulang kata sandi'}</h1>
         {done ? <p className="mt-3 text-sm text-slate-600">{verification ? 'Email terverifikasi. Masuk dengan kata sandi baru.' : 'Kata sandi sudah diubah. Masuk kembali untuk melanjutkan.'}</p>
           : !token ? <p className="mt-3 text-sm text-slate-600">{verification ? 'Buka tautan verifikasi melalui email atau minta bantuan operator.' : 'Minta tautan reset sekali pakai dari operator zCloud.'}</p>

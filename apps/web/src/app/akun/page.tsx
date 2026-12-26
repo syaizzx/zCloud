@@ -16,6 +16,7 @@ export default function AccountPage() {
   const router = useRouter();
   const [security, setSecurity] = useState<Security>();
   const [enrollment, setEnrollment] = useState<(Enrollment & { image: string })>();
+  const [enrollmentToken, setEnrollmentToken] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -44,37 +45,45 @@ export default function AccountPage() {
         const result = await panelRequest<Enrollment>('/api/account/security/totp-prepare', {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fields),
         });
+        setEnrollmentToken(String(fields.enrollmentToken));
         setEnrollment({ ...result, image: await toDataURL(result.uri) });
       } else {
         await panelRequest(`/api/account/security/${action}`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...fields, challenge: enrollment?.challenge }),
+          body: JSON.stringify({ ...fields, challenge: enrollment?.challenge, enrollmentToken }),
         });
         setEnrollment(undefined);
+        setEnrollmentToken('');
         router.replace('/masuk');
       }
     } catch (reason) { setError((reason as Error).message); }
     finally { setBusy(false); }
   }
 
+  const setupRequired = security?.required && !security.twoFactor;
+
   return (
-    <AppShell userName={security?.user.name ?? 'zCloud'} userEmail={security?.user.email ?? ''} operator={security?.user.role === 'ADMIN'}>
-      <h1 className="text-2xl font-semibold">Keamanan akun</h1>
+    <AppShell userName={security?.user.name ?? 'zCloud'} userEmail={security?.user.email ?? ''} operator={security?.user.role === 'ADMIN'} enrollment={setupRequired}>
+      <h1 className="zc-title">{setupRequired ? 'Aktivasi 2FA operator' : 'Keamanan akun'}</h1>
       {error && <p role="alert" className="mt-3 text-sm text-rose-800">{error}</p>}
       {security && <div className="mt-4 grid gap-4 lg:grid-cols-2">
-        <form onSubmit={event => void submit(event, 'password')} className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5">
+        {!setupRequired && <form onSubmit={event => void submit(event, 'password')} className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5">
           <h2 className="font-semibold">Ganti kata sandi</h2>
           <label className="grid gap-1 text-sm">Kata sandi saat ini<input className={inputClass} name="currentPassword" type="password" autoComplete="current-password" required /></label>
           <label className="grid gap-1 text-sm">Kata sandi baru<input className={inputClass} name="newPassword" type="password" autoComplete="new-password" minLength={12} maxLength={128} required /></label>
           <label className="grid gap-1 text-sm">Ulangi kata sandi baru<input className={inputClass} name="confirmation" type="password" autoComplete="new-password" minLength={12} maxLength={128} required /></label>
           {security.twoFactor && <label className="grid gap-1 text-sm">Kode authenticator<input className={inputClass} name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required /></label>}
           <button className={buttonClass} disabled={busy}>Simpan kata sandi</button>
-        </form>
-        {security.user.role === 'ADMIN' && <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5">
+        </form>}
+        {security.user.role === 'ADMIN' && <section className="zc-card space-y-3 p-5">
           <h2 className="font-semibold">Autentikasi dua faktor</h2>
           {security.twoFactor ? <p className="text-sm text-emerald-700">2FA aktif</p> : security.available ?
             <form key={enrollment ? 'confirm' : 'prepare'} className="space-y-3"
               onSubmit={event => void submit(event, enrollment ? 'totp-confirm' : 'totp-prepare')}>
+              {!enrollment && <><p className="text-sm text-slate-600">Buat token sekali pakai dari terminal VPS. Ganti alamat contoh dengan email operator Anda.</p>
+                <code className="block overflow-auto rounded-lg bg-slate-100 p-2 text-xs">sudo docker compose exec -T api node apps/api/dist/admin-enrollment.js admin@contoh.com</code>
+                <label className="grid gap-1 text-sm">Token aktivasi dari terminal<input className={inputClass} name="enrollmentToken" type="password" autoComplete="off" minLength={43} maxLength={43} required /></label>
+              </>}
               {enrollment && <>
                 <p className="text-sm">Pindai dengan aplikasi authenticator, atau masukkan kunci secara manual.</p>
                 <img src={enrollment.image} alt="QR untuk autentikasi dua faktor" width={180} height={180} />
@@ -84,6 +93,7 @@ export default function AccountPage() {
               </>}
               <label className="grid gap-1 text-sm">Kata sandi saat ini<input className={inputClass} name="currentPassword" type="password" autoComplete="current-password" required /></label>
               <button className={buttonClass} disabled={busy}>{enrollment ? 'Aktifkan 2FA' : 'Siapkan authenticator'}</button>
+              {enrollment && <button type="button" className="zc-btn ml-2" onClick={() => { setEnrollment(undefined); setEnrollmentToken(''); setError(''); }}>Ulangi aktivasi</button>}
             </form> : <p className="text-sm text-slate-600">Kunci 2FA belum tersedia di VPS.</p>}
         </section>}
       </div>}

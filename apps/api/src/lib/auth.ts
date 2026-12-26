@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { createHash, randomBytes, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import type { FastifyRequest } from 'fastify';
@@ -54,10 +55,8 @@ export function sanitizeNextPath(raw: unknown): string {
 }
 
 export function getClientIp(request: FastifyRequest): string {
-  const forwarded = request.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.trim()) {
-    return forwarded.split(',')[0]?.trim() ?? 'unknown';
-  }
+  const forwarded = request.headers['x-zcloud-client-ip'];
+  if (process.env.ZCLOUD_TRUST_CADDY === 'true' && typeof forwarded === 'string' && isIP(forwarded)) return forwarded;
   return request.ip || 'unknown';
 }
 

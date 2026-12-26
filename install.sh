@@ -124,7 +124,7 @@ prompt_access() {
 prompt_admin() {
   local confirmation email_pattern='^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$'
   set +x
-  printf '\nBuat akun Panel Operator\n'
+  printf '\nBuat akun Panel Admin\n'
   while true; do
     read -r -p 'Email admin: ' admin_email || fail 'Pengaturan dibatalkan.'
     if [[ ${#admin_email} -le 254 && "$admin_email" =~ $email_pattern ]]; then break; fi
@@ -334,11 +334,14 @@ for ((attempt=1; attempt<=20; attempt++)); do
       [[ "$result" == *'"service":"zcloud-api"'* ]]; then
     printf '\nzCloud berjalan di %s\nFolder deployment: %s\n' "$url" "$install_dir"
     if [[ "$admin_result" == ready && -n "$admin_email" && -n "$auth_origin" ]]; then
-      printf 'Masuk ke Panel Operator di %s/panel dengan email %s.\n' "$url" "${admin_email,,}"
+      printf 'Masuk ke Panel Admin di %s/panel dengan email %s.\n' "$url" "${admin_email,,}"
     elif [[ "$admin_result" == ready && -f "$admin_file" ]]; then
-      printf 'Kredensial masuk Panel Operator tersimpan di %s (akses root).\n' "$admin_file"
+      printf 'Kredensial masuk Panel Admin tersimpan di %s (akses root).\n' "$admin_file"
     elif [[ "$admin_result" == existing && -n "$admin_email" ]]; then
       printf 'Akun operator yang sudah ada tetap digunakan.\n'
+    fi
+    if [[ -n "$auth_origin" ]]; then
+      printf 'Aktifkan 2FA untuk akses admin. Buat token dari folder deployment dengan:\n  sudo docker compose exec -T api node apps/api/dist/admin-enrollment.js admin@contoh.com\nGanti alamat contoh dengan email operator Anda.\n'
     fi
     if [[ "$site" == :80 && "$bind" == 0.0.0.0 ]]; then
       printf 'Akses IPv4 publik di port %s menampilkan landing page. Gunakan domain HTTPS untuk masuk ke panel.\n' "$current_port"

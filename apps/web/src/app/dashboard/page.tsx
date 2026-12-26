@@ -3,6 +3,7 @@
 import { useCallback, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { ArrowUpRight, CreditCard, Layers3, Server, Timer } from 'lucide-react';
 import { AppShell } from '@/components/app-shell';
 import { StatusBadge } from '@/components/status-badge';
 import { formatCpu, formatDate, formatIDR, formatRam } from '@/lib/format';
@@ -40,20 +41,14 @@ export default function DashboardPage() {
 
   return (
     <AppShell userName={user?.name ?? 'Memuat...'} userEmail={user?.email ?? ''} operator={user?.role === 'ADMIN'}>
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Dashboard Customer</h1>
-          <p className="mt-0.5 text-sm text-slate-500">
-            Ringkasan langganan, status trial Play, dan tagihan akun Anda.
-          </p>
+      <header className="zc-card zc-intro mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div className="min-w-0">
+          <p className="zc-accent mb-2 text-sm font-bold">Ringkasan akun</p>
+          <h1 className="zc-title break-words">{user ? <>Halo, {user.name}.</> : 'Dashboard'}</h1>
+          <p className="zc-muted mt-2 text-sm">Pantau instance, langganan, dan tagihan Anda.</p>
         </div>
-        <Link
-          href="/billing"
-          className="rounded-full bg-[#1948c8] px-5 py-2 text-sm font-semibold text-white hover:bg-[#1238a1]"
-        >
-          + Pilih Paket
-        </Link>
-      </div>
+        <Link href="/billing" className="zc-btn zc-btn-primary">Pilih Paket <ArrowUpRight size={16} /></Link>
+      </header>
 
       {error && (
         <div className="mb-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
@@ -61,16 +56,16 @@ export default function DashboardPage() {
         </div>
       )}
 
-      <section className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-2xl border border-slate-200 bg-white p-4">
-          <span className="text-xs text-slate-500">Langganan Aktif</span>
-          <strong className="mt-1.5 block text-2xl font-semibold tabular-nums">{data ? activeSubs : '—'}</strong>
+      <section className="mb-6 grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <div className="zc-card p-3.5 sm:p-4">
+          <span className="zc-muted flex items-center gap-2 text-xs"><Layers3 size={15} className="zc-accent" /> Langganan aktif</span>
+          <strong className="mt-1.5 block break-words text-xl font-extrabold tabular-nums sm:text-2xl">{data ? activeSubs : '—'}</strong>
           <small className="text-xs text-slate-500">Langganan yang berjalan</small>
         </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-4">
-          <span className="text-xs text-slate-500">Status Trial Play</span>
-          <strong className="mt-1.5 block text-2xl font-semibold">
-            {user?.trialClaim
+        <div className="zc-card p-3.5 sm:p-4">
+          <span className="zc-muted flex items-center gap-2 text-xs"><Timer size={15} className="zc-accent" /> Trial Play</span>
+          <strong className="mt-1.5 block text-sm font-extrabold sm:text-lg">
+            {!data ? '—' : user?.trialClaim
               ? ({ PENDING: 'Menunggu persetujuan', APPROVED: provisioningLabel(user.trialClaim.provisioningIssue), REJECTED: 'Ditolak',
                 ACTIVE: 'Aktif', EXPIRED: 'Berakhir', CONVERTED: 'Dikonversi' } as Record<string, string>)[user.trialClaim.status] ?? user.trialClaim.status
               : 'Belum diklaim'}
@@ -79,22 +74,22 @@ export default function DashboardPage() {
             {user?.trialClaim?.expiresAt ? `Berakhir ${formatDate(user.trialClaim.expiresAt)}` : 'Gratis 3 hari (1× per akun)'}
           </small>
         </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-4">
-          <span className="text-xs text-slate-500">Invoice Pending</span>
-          <strong className="mt-1.5 block text-2xl font-semibold tabular-nums">{data ? pendingInvoices.length : '—'}</strong>
+        <div className="zc-card p-3.5 sm:p-4">
+          <span className="zc-muted flex items-center gap-2 text-xs"><CreditCard size={15} className="zc-accent" /> Invoice menunggu</span>
+          <strong className="mt-1.5 block break-words text-xl font-extrabold tabular-nums sm:text-2xl">{data ? pendingInvoices.length : '—'}</strong>
           <small className="text-xs text-slate-500">Menunggu pembayaran</small>
         </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-4">
-          <span className="text-xs text-slate-500">Total Tagihan Pending</span>
-          <strong className="mt-1.5 block text-2xl font-semibold tabular-nums">{data ? formatIDR(pendingTotal) : '—'}</strong>
+        <div className="zc-card p-3.5 sm:p-4">
+          <span className="zc-muted flex items-center gap-2 text-xs"><CreditCard size={15} className="zc-accent" /> Tagihan menunggu</span>
+          <strong className="mt-1.5 block break-words text-xl font-extrabold tabular-nums sm:text-2xl">{data ? formatIDR(pendingTotal) : '—'}</strong>
           <small className="text-xs text-slate-500">Dalam rupiah</small>
         </div>
       </section>
 
-      <section className="mb-6 rounded-2xl border border-slate-200 bg-white p-5">
+      <section className="mb-6 zc-card p-4 sm:p-5">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-semibold">Langganan &amp; Instance</h2>
+            <h2 className="flex items-center gap-2 text-base font-extrabold"><Server size={17} className="zc-accent" /> Langganan &amp; Instance</h2>
             <p className="text-xs text-slate-500">Detail paket dan proses penyediaan instance.</p>
           </div>
           <Link href="/billing" className="rounded-full border border-slate-200 px-3.5 py-1.5 text-xs font-semibold hover:bg-slate-50">
@@ -138,11 +133,11 @@ export default function DashboardPage() {
         )}
       </section>
 
-      <section className="rounded-2xl border border-slate-200 bg-white p-5">
+      <section className="zc-card p-4 sm:p-5">
         <div className="mb-4 flex items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-semibold">Invoice Terbaru</h2>
-            <p className="text-xs text-slate-500">Riwayat tagihan dari PostgreSQL.</p>
+            <p className="text-xs text-slate-500">Tagihan dan status pembayaran terakhir.</p>
           </div>
           <Link href="/billing" className="rounded-full border border-slate-200 px-3.5 py-1.5 text-xs font-semibold hover:bg-slate-50">
             Lihat semua
@@ -150,7 +145,7 @@ export default function DashboardPage() {
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
+          <table className="zc-responsive-table w-full text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
                 <th className="py-2.5 pr-4 font-semibold">No. Invoice</th>
@@ -166,14 +161,14 @@ export default function DashboardPage() {
               ) : (
                 invoices.slice(0, 5).map(inv => (
                   <tr key={inv.id} className="border-b border-slate-100 last:border-0">
-                    <td className="font-mono-code py-3 pr-4 text-xs">{inv.number}</td>
-                    <td className="py-3 pr-4">{inv.order?.plan?.name ?? 'Paket'}</td>
-                    <td className="py-3 pr-4">{formatIDR(inv.amountIDR)}</td>
-                    <td className="py-3 pr-4">
+                    <td data-label="Nomor invoice" className="font-mono-code py-3 pr-4 text-xs">{inv.number}</td>
+                    <td data-label="Paket" className="py-3 pr-4">{inv.order?.plan?.name ?? 'Paket'}</td>
+                    <td data-label="Nominal" className="py-3 pr-4">{formatIDR(inv.amountIDR)}</td>
+                    <td data-label="Status" className="py-3 pr-4">
                       <StatusBadge label={inv.status} />
                       {invoiceProgress(inv) && <p className="mt-1 text-xs text-slate-600">{invoiceProgress(inv)}</p>}
                     </td>
-                    <td className="py-3">{formatDate(inv.dueAt)}</td>
+                    <td data-label="Jatuh tempo" className="py-3">{formatDate(inv.dueAt)}</td>
                   </tr>
                 ))
               )}

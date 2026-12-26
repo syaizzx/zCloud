@@ -1,6 +1,15 @@
 import type { FastifyInstance } from 'fastify';
-import { prisma } from '@zcloud/database';
-import { checkRateLimit, getClientIp, hashPassword, hashSessionToken, isSameOrigin, secureSession, SESSION_COOKIE_NAME } from './auth.js';
+import { prisma, type Prisma } from '@zcloud/database';
+import { authOrigin, createSessionToken, checkRateLimit, getClientIp, hashPassword, hashSessionToken, isSameOrigin, secureSession, SESSION_COOKIE_NAME } from './auth.js';
+
+// Callers lock the user row before issuing a replacement link.
+export async function preparePasswordReset(tx: Prisma.TransactionClient, userId: string) {
+  const { raw, hash } = createSessionToken();
+  const now = new Date();
+  await tx.passwordReset.deleteMany({ where: { OR: [{ userId }, { expiresAt: { lte: now } }] } });
+  await tx.passwordReset.create({ data: { tokenHash: hash, userId, expiresAt: new Date(now.getTime() + 30 * 60_000) } });
+  return new URL(`/reset-password#${raw}`, authOrigin).href;
+}
 
 export function registerPasswordReset(app: FastifyInstance) {
   app.post<{ Body: { token?: string; password?: string } }>('/api/auth/reset-password', async (request, reply) => {
