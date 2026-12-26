@@ -86,6 +86,7 @@ model User {
   createdAt       DateTime   @default(now())
   updatedAt       DateTime   @updatedAt
 
+  passwordResets PasswordReset[]
   sessions      Session[]
   trialClaim    TrialClaim?
   orders        Order[]
@@ -113,6 +114,17 @@ model Session {
 
   @@index([userId, expiresAt])
   @@map("sessions")
+}
+
+model PasswordReset {
+  tokenHash String   @id
+  userId    String
+  expiresAt DateTime
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("password_resets")
 }
 
 model Plan {
@@ -314,6 +326,7 @@ model ManagedInstance {
   subscriptionId String?  @unique
   name           String
   runtime        String
+  purgedAt       DateTime?
   createdAt      DateTime @default(now())
 
   owner User @relation(fields: [ownerId], references: [id], onDelete: Restrict)

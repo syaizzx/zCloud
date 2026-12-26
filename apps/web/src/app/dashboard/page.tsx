@@ -7,7 +7,7 @@ import { AppShell } from '@/components/app-shell';
 import { StatusBadge } from '@/components/status-badge';
 import { formatCpu, formatDate, formatIDR, formatRam } from '@/lib/format';
 
-import { invoiceProgress, provisioningLabel, type BillingOverview } from '@/lib/billing';
+import { canRenew, invoiceProgress, provisioningLabel, type BillingOverview } from '@/lib/billing';
 import { panelRequest } from '@/lib/instances';
 import { usePolling } from '@/lib/use-polling';
 
@@ -115,7 +115,7 @@ export default function DashboardPage() {
               <article key={sub.id} className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <h3 className="text-sm font-semibold">{sub.label ?? sub.plan.name}</h3>
+                    <h3 className="text-sm font-semibold">{sub.managedInstance?.name ?? sub.label ?? sub.plan.name}</h3>
                     <p className="font-mono-code mt-0.5 text-xs text-slate-500">
                       {sub.plan.slug} · {formatCpu(sub.plan.cpuMilli)} · {formatRam(sub.plan.memoryMiB)} · Berakhir {formatDate(sub.expiresAt)}
                     </p>
@@ -124,7 +124,8 @@ export default function DashboardPage() {
                     <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-500">
                       Langganan <StatusBadge label={sub.status} />
                     </span>
-                    {sub.status === 'ACTIVE' && sub.managedInstance && (
+                    {canRenew(sub) && <Link href="/billing#perpanjangan" className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-[#1948c8]">Perpanjang</Link>}
+                    {sub.status === 'ACTIVE' && sub.managedInstance && !sub.managedInstance.purgedAt && (
                       <Link href={`/instances/${sub.managedInstance.id}`} className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-[#1948c8]">
                         Buka instance
                       </Link>

@@ -8,8 +8,8 @@ export type BillingOverview = {
     label?: string | null;
     status: string;
     expiresAt?: string | null;
-    plan: { slug: string; name: string; cpuMilli: number; memoryMiB: number; isTrial: boolean };
-    managedInstance?: { id: string } | null;
+    plan: { slug: string; name: string; cpuMilli: number; memoryMiB: number; priceIDR: number; isTrial: boolean; isActive: boolean };
+    managedInstance?: { id: string; name: string; purgedAt: string | null } | null;
   }[];
   invoices: {
     id: string;
@@ -18,8 +18,8 @@ export type BillingOverview = {
     status: string;
     dueAt: string;
     provisioningIssue?: string | null;
-    subscription?: { managedInstance: { id: string } | null } | null;
-    order?: { status: string; plan?: { name: string } };
+    subscription?: { managedInstance: { id: string; purgedAt: string | null } | null } | null;
+    order?: { status: string; type?: string; plan?: { name: string } };
   }[];
 };
 
@@ -37,7 +37,14 @@ export function provisioningLabel(issue?: string | null) {
 export function invoiceProgress(invoice: BillingOverview['invoices'][number]) {
   if (invoice.order?.status === 'REFUND_PENDING') return 'Pengembalian dana menunggu operator.';
   if (invoice.status === 'PAID' && invoice.order?.status === 'PAID' && !invoice.subscription?.managedInstance) {
+    if (invoice.order.type === 'RENEWAL' && !invoice.provisioningIssue) return 'Memproses perpanjangan';
     return provisioningLabel(invoice.provisioningIssue);
   }
   return null;
+}
+
+export function canRenew(subscription: BillingOverview['subscriptions'][number]) {
+  return !subscription.plan.isTrial && subscription.plan.isActive &&
+    !!subscription.managedInstance && !subscription.managedInstance.purgedAt &&
+    (subscription.status === 'ACTIVE' || subscription.status === 'EXPIRED');
 }

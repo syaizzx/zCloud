@@ -1,3 +1,5 @@
+import { registerPasswordReset } from './lib/password-reset.js';
+import { lockSubscription } from './lib/subscriptions.js';
 import { randomUUID } from 'node:crypto';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
@@ -234,20 +236,21 @@ app.post<{ Body: { email?: string; password?: string; next?: string } }>(
 
     const { raw, hash } = createSessionToken();
     const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
-    await prisma.$transaction([
-      prisma.session.create({
+    const loggedIn = await prisma.$transaction(async tx => {
+      const [current] = await tx.$queryRaw<{ passwordHash: string }[]>`
+        SELECT "passwordHash" FROM users WHERE id = ${user.id} AND status = 'ACTIVE' FOR UPDATE
+      `;
+      if (current?.passwordHash !== user.passwordHash) return false;
+      await tx.session.create({
         data: {
-          userId: user.id,
-          tokenHash: hash,
-          expiresAt,
-          ipAddress: ip,
+          userId: user.id, tokenHash: hash, expiresAt, ipAddress: ip,
           userAgent: String(request.headers['user-agent'] ?? '').slice(0, 250) || null,
         },
-      }),
-      prisma.auditLog.create({
-        data: { actorId: user.id, action: 'auth.login', targetType: 'User', targetId: user.id },
-      }),
-    ]);
+      });
+      await tx.auditLog.create({ data: { actorId: user.id, action: 'auth.login', targetType: 'User', targetId: user.id } });
+      return true;
+    });
+    if (!loggedIn) return reply.code(401).send({ error: 'Email atau kata sandi tidak cocok.' });
 
     setSessionCookie(reply, raw);
     return reply.send({
@@ -286,16 +289,16 @@ app.get('/api/billing/overview', async (request, reply) => {
       where: { userId: session.user.id },
       orderBy: { createdAt: 'desc' },
       include: {
-        plan: { select: { slug: true, name: true, cpuMilli: true, memoryMiB: true, priceIDR: true, isTrial: true } },
-        managedInstance: { select: { id: true } },
+        plan: { select: { slug: true, name: true, cpuMilli: true, memoryMiB: true, priceIDR: true, isTrial: true, isActive: true } },
+        managedInstance: { select: { id: true, name: true, purgedAt: true } },
       },
     }),
     prisma.invoice.findMany({
       where: { userId: session.user.id },
       orderBy: { createdAt: 'desc' },
       include: {
-        order: { select: { status: true, plan: { select: { slug: true, name: true, durationDays: true } } } },
-        subscription: { select: { managedInstance: { select: { id: true } } } },
+        order: { select: { status: true, type: true, plan: { select: { slug: true, name: true, durationDays: true } } } },
+        subscription: { select: { managedInstance: { select: { id: true, purgedAt: true } } } },
       },
     }),
     prisma.trialClaim.findUnique({
@@ -313,7 +316,7 @@ app.get('/api/billing/overview', async (request, reply) => {
   });
 });
 
-app.post<{ Body: { plan?: string; idempotencyKey?: string } }>(
+app.post<{ Body: { plan?: string; subscriptionId?: string; idempotencyKey?: string } }>(
   '/api/billing/orders',
   async (request, reply) => {
     if (!authEnabled) {
@@ -326,6 +329,10 @@ app.post<{ Body: { plan?: string; idempotencyKey?: string } }>(
     if (!session) return reply.code(401).send({ error: 'Belum masuk.' });
 
     const planSlug = typeof request.body?.plan === 'string' ? request.body.plan.trim().toLowerCase() : '';
+    const renewalId = request.body?.subscriptionId;
+    if (renewalId !== undefined && (typeof renewalId !== 'string' || !/^[a-z0-9]{1,64}$/.test(renewalId))) {
+      return reply.code(400).send({ error: 'Langganan tidak valid.' });
+    }
     const idempotencyKey =
       typeof request.body?.idempotencyKey === 'string' && request.body.idempotencyKey.trim()
         ? request.body.idempotencyKey.trim().slice(0, 80)
@@ -337,6 +344,7 @@ app.post<{ Body: { plan?: string; idempotencyKey?: string } }>(
     }
 
     if (plan.isTrial) {
+      if (renewalId) return reply.code(409).send({ error: 'Trial Play tidak dapat diperpanjang.' });
       const existingTrial = await prisma.trialClaim.findUnique({ where: { userId: session.user.id } });
       if (existingTrial) {
         return reply.code(409).send({ error: 'Akun Anda sudah pernah menggunakan trial Play.' });
@@ -356,18 +364,35 @@ app.post<{ Body: { plan?: string; idempotencyKey?: string } }>(
       include: { invoice: true },
     });
     if (existingOrder) {
-      if (existingOrder.planId !== plan.id) return reply.code(409).send({ error: 'Referensi pesanan sudah dipakai untuk paket lain.' });
+      if (existingOrder.planId !== plan.id || existingOrder.type !== (renewalId ? 'RENEWAL' : 'NEW') ||
+          (renewalId && existingOrder.subscriptionId !== renewalId)) return reply.code(409).send({ error: 'Referensi pesanan sudah dipakai untuk paket lain.' });
       const url = existingOrder.invoice ? await checkoutUrl(existingOrder.invoice).catch(() => null) : null;
       return reply.send({ type: 'invoice', order: existingOrder, invoice: existingOrder.invoice, checkoutUrl: url });
     }
 
     const dueAt = new Date(Date.now() + 24 * 60 * 60_000);
     const created = await prisma.$transaction(async tx => {
+      if (renewalId) {
+        const sub = await lockSubscription(tx, renewalId);
+        if (!sub || sub.userId !== session.user.id || sub.planId !== plan.id ||
+            (sub.status !== 'ACTIVE' && sub.status !== 'EXPIRED') ||
+            !sub.managedInstance || sub.managedInstance.ownerId !== session.user.id || sub.managedInstance.purgedAt) return null;
+        const pending = await tx.invoice.findFirst({
+          where: {
+            order: { subscriptionId: renewalId, type: 'RENEWAL', status: { in: ['PENDING', 'PAID'] } },
+            subscriptionId: null,
+            OR: [{ status: 'PAID' }, { status: 'PENDING', dueAt: { gt: new Date() } }],
+          },
+          select: { id: true },
+        });
+        if (pending) return null;
+      }
       const order = await tx.order.create({
         data: {
           userId: session.user.id,
           planId: plan.id,
-          type: 'NEW',
+          type: renewalId ? 'RENEWAL' : 'NEW',
+          subscriptionId: renewalId,
           status: 'PENDING',
           amountIDR: plan.priceIDR,
           purchasedCpuMilli: plan.cpuMilli,
@@ -392,6 +417,7 @@ app.post<{ Body: { plan?: string; idempotencyKey?: string } }>(
       return { order, invoice };
     });
 
+    if (!created) return reply.code(409).send({ error: 'Langganan tidak dapat diperpanjang atau masih memiliki invoice perpanjangan.' });
     const url = await checkoutUrl(created.invoice).catch(() => null);
     return reply.code(201).send({ type: 'invoice', ...created, checkoutUrl: url });
   },
@@ -432,6 +458,7 @@ app.get('/api/operator/overview', async (request, reply) => {
   return { user: session.user, customers, activePlans, pendingTrials, pendingInvoices, refunds };
 });
 
+registerPasswordReset(app);
 registerManagedInstances(app, getSession);
 const wakeProvisioning = startProvisioning(app);
 registerCheckout(app, wakeProvisioning);

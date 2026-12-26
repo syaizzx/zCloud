@@ -1,9 +1,30 @@
 import { createHash } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import { prisma } from '@zcloud/database';
+import { prisma, type Prisma } from '@zcloud/database';
 import { agent } from './instances.js';
 
-const day = 86_400_000;
+import { day, extendExpiration, lockSubscription } from './subscriptions.js';
+
+const configuredRetention = process.env.ZCLOUD_EXPIRED_RETENTION_DAYS ?? '';
+const retentionDays = /^[1-9][0-9]{0,3}$/.test(configuredRetention) ? Number(configuredRetention) : 0;
+const agentTransaction = { timeout: 40_000 };
+
+async function queueRefund(tx: Prisma.TransactionClient, orderId: string, invoiceId: string, reason: string) {
+  const pending = await tx.order.updateMany({
+    where: { id: orderId, status: 'PAID', invoice: { subscriptionId: null } }, data: { status: 'REFUND_PENDING' },
+  });
+  if (!pending.count) return;
+  const payment = await tx.payment.findFirstOrThrow({ where: { invoiceId, status: 'SETTLED' } });
+  await tx.refund.upsert({
+    where: { paymentId: payment.id }, update: {},
+    create: { paymentId: payment.id, reason, amountIDR: payment.amountIDR },
+  });
+  await tx.auditLog.create({ data: { action: 'billing.refund.queued', targetType: 'Invoice', targetId: invoiceId } });
+}
+
+function missingEngine(error: unknown) {
+  return error instanceof Error && 'status' in error && error.status === 404;
+}
 
 class ProvisioningIssue extends Error {
   constructor(readonly code: 'starting' | 'existing_session' | 'runtime') {
@@ -36,30 +57,118 @@ async function provisionInstance(id: string, plan: string, cpu: number, memory: 
 
 export function startProvisioning(app: FastifyInstance) {
   let active: Promise<void> | undefined;
-  async function reconcile() {
+  async function archiveExpired() {
     const expired = await prisma.managedInstance.findMany({
-      where: { subscription: { status: 'ACTIVE', expiresAt: { lte: new Date() } } },
+      where: { purgedAt: null, subscription: {
+        OR: [{ status: 'ACTIVE', expiresAt: { lte: new Date() } }, { status: 'EXPIRED', suspendedAt: null }],
+      } },
       take: 10,
     });
     for (const item of expired) {
       try {
-        await agent('stop', item);
         await prisma.$transaction(async tx => {
-          const expiredAt = new Date();
-          await tx.subscription.updateMany({
-            where: { id: item.subscriptionId!, status: 'ACTIVE', expiresAt: { lte: expiredAt } },
-            data: { status: 'EXPIRED' },
+          const sub = await lockSubscription(tx, item.subscriptionId!);
+          const now = new Date();
+          if (!sub || !sub.expiresAt || sub.expiresAt > now ||
+              (sub.status !== 'ACTIVE' && (sub.status !== 'EXPIRED' || sub.suspendedAt))) return;
+          let missing = false;
+          try { await agent('park', item); }
+          catch (error) {
+            if (!missingEngine(error)) throw error;
+            missing = true;
+          }
+          await tx.subscription.update({
+            where: { id: sub.id }, data: { status: missing ? 'TERMINATED' : 'EXPIRED', suspendedAt: now },
           });
           await tx.trialClaim.updateMany({
-            where: { subscriptionId: item.subscriptionId, status: 'ACTIVE', expiresAt: { lte: expiredAt } },
-            data: { status: 'EXPIRED' },
+            where: { subscriptionId: sub.id, status: 'ACTIVE' }, data: { status: 'EXPIRED' },
           });
-        });
+          if (missing) await tx.managedInstance.update({ where: { id: item.id }, data: { purgedAt: now } });
+        }, agentTransaction);
       } catch {
-        app.log.warn({ instanceId: item.id }, 'Gagal menghentikan instance kedaluwarsa.');
+        app.log.warn({ instanceId: item.id }, 'Gagal mengarsipkan instance kedaluwarsa.');
       }
     }
+  }
 
+  async function renewPaid() {
+    const queue = await prisma.invoice.findMany({
+      where: { status: 'PAID', subscriptionId: null, order: { type: 'RENEWAL', status: 'PAID' } },
+      include: { order: { include: { plan: true } } }, orderBy: { updatedAt: 'asc' }, take: 5,
+    });
+    for (const invoice of queue) {
+      const { order } = invoice;
+      try {
+        await prisma.$transaction(async tx => {
+          const subscription = order.subscriptionId ? await lockSubscription(tx, order.subscriptionId) : null;
+          const current = await tx.invoice.findUnique({ where: { id: invoice.id }, include: { order: true } });
+          if (!current || current.subscriptionId || current.status !== 'PAID' || current.order.status !== 'PAID') return;
+          if (!subscription || !subscription.managedInstance || subscription.managedInstance.purgedAt ||
+              !['ACTIVE', 'EXPIRED'].includes(subscription.status) || subscription.userId !== order.userId) {
+            await queueRefund(tx, order.id, invoice.id, 'Instance perpanjangan sudah tidak tersedia.');
+            return;
+          }
+          const now = new Date();
+          if (subscription.status === 'EXPIRED' || !subscription.expiresAt || subscription.expiresAt <= now) {
+            try { await agent('resume', subscription.managedInstance); }
+            catch (error) {
+              if (!missingEngine(error)) throw error;
+              await queueRefund(tx, order.id, invoice.id, 'Instance perpanjangan sudah tidak tersedia.');
+              return;
+            }
+          }
+          const expiresAt = extendExpiration(subscription.expiresAt, now, order.purchasedDurationDays ?? order.plan.durationDays);
+          await tx.subscription.update({
+            where: { id: subscription.id }, data: { expiresAt, status: 'ACTIVE', suspendedAt: null },
+          });
+          await tx.invoice.update({
+            where: { id: invoice.id }, data: { subscriptionId: subscription.id, provisioningIssue: null },
+          });
+          await tx.auditLog.create({ data: { action: 'subscription.renewed', targetType: 'Invoice', targetId: invoice.id } });
+        }, agentTransaction);
+      } catch (error) {
+        const issue = issueOf(error);
+        await prisma.invoice.updateMany({ where: { id: invoice.id, subscriptionId: null }, data: { provisioningIssue: issue } });
+        app.log.warn({ orderId: order.id, issue }, 'Perpanjangan akan dicoba kembali.');
+      }
+    }
+  }
+
+  async function cleanArchived() {
+    if (!retentionDays) return;
+    const cutoff = new Date(Date.now() - retentionDays * day);
+    const candidates = await prisma.managedInstance.findMany({
+      where: { purgedAt: null, subscription: {
+        suspendedAt: { lte: cutoff }, status: { in: ['EXPIRED', 'TERMINATED'] },
+      } },
+      take: 5,
+    });
+    for (const item of candidates) {
+      try {
+        const claimed = await prisma.$transaction(async tx => {
+          const sub = await lockSubscription(tx, item.subscriptionId!);
+          if (!sub || sub.managedInstance?.purgedAt || !sub.suspendedAt || sub.suspendedAt > cutoff ||
+              !['EXPIRED', 'TERMINATED'].includes(sub.status)) return false;
+          if (sub.status === 'TERMINATED') return true;
+          const pending = await tx.invoice.count({
+            where: { subscriptionId: null, order: { subscriptionId: sub.id, type: 'RENEWAL', status: { in: ['PENDING', 'PAID'] } },
+              OR: [{ status: 'PAID' }, { status: 'PENDING', dueAt: { gt: new Date() } }] },
+          });
+          if (pending) return false;
+          await tx.subscription.update({ where: { id: sub.id }, data: { status: 'TERMINATED' } });
+          return true;
+        });
+        if (!claimed) continue;
+        try { await agent('purge', item); }
+        catch (error) { if (!missingEngine(error)) throw error; }
+        await prisma.managedInstance.update({ where: { id: item.id }, data: { purgedAt: new Date() } });
+      } catch {
+        app.log.warn({ instanceId: item.id }, 'Pembersihan instance kedaluwarsa akan dicoba kembali.');
+      }
+    }
+  }
+
+  async function prepareOrders() {
     const queue = await prisma.invoice.findMany({
       where: { status: 'PAID', subscriptionId: null, order: { type: 'NEW', status: 'PAID', user: { status: 'ACTIVE' } } },
       include: { order: { include: { plan: true } } },
@@ -93,18 +202,7 @@ export function startProvisioning(app: FastifyInstance) {
       } catch (error) {
         const issue = issueOf(error);
         if (issue === 'capacity') {
-          await prisma.$transaction(async tx => {
-            const pending = await tx.order.updateMany({
-              where: { id: order.id, status: 'PAID', subscriptionId: null }, data: { status: 'REFUND_PENDING' },
-            });
-            if (!pending.count) return;
-            const payment = await tx.payment.findFirstOrThrow({ where: { invoiceId: invoice.id, status: 'SETTLED' } });
-            await tx.refund.upsert({
-              where: { paymentId: payment.id }, update: {},
-              create: { paymentId: payment.id, reason: 'Kapasitas node habis.', amountIDR: payment.amountIDR },
-            });
-            await tx.auditLog.create({ data: { action: 'billing.refund.queued', targetType: 'Invoice', targetId: invoice.id } });
-          });
+          await prisma.$transaction(tx => queueRefund(tx, order.id, invoice.id, 'Kapasitas node habis.'));
         } else {
           await prisma.invoice.updateMany({
             where: { id: invoice.id, subscriptionId: null, order: { status: 'PAID' } },
@@ -153,7 +251,7 @@ export function startProvisioning(app: FastifyInstance) {
   }
 
   function wake() {
-    active ??= reconcile().then(prepareTrials).catch(error => app.log.error(error, 'Rekonsiliasi provisioning gagal.'))
+    active ??= renewPaid().then(archiveExpired).then(cleanArchived).then(prepareOrders).then(prepareTrials).catch(error => app.log.error(error, 'Rekonsiliasi provisioning gagal.'))
       .finally(() => { active = undefined; });
   }
   const timer = setInterval(wake, 15_000);

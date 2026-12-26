@@ -57,7 +57,7 @@ export function registerManagedInstances(app: FastifyInstance, getSession: Sessi
     const session = await getSession(request);
     if (!session) return { status: 401, error: 'Belum masuk.' } as const;
     const row = await prisma.managedInstance.findFirst({
-      where: { id: request.params.id, ownerId: session.user.id },
+      where: { id: request.params.id, ownerId: session.user.id, purgedAt: null },
       select: { ...privateInstanceFields, subscription: { select: { status: true, expiresAt: true } } },
     });
     if (!row) return { status: 404, error: 'Instance tidak ditemukan.' } as const;
@@ -72,7 +72,7 @@ export function registerManagedInstances(app: FastifyInstance, getSession: Sessi
     const session = await getSession(request);
     if (!session) return reply.code(401).send({ error: 'Belum masuk.' });
     const instances = await prisma.managedInstance.findMany({
-      where: { ownerId: session.user.id }, orderBy: { createdAt: 'desc' },
+      where: { ownerId: session.user.id, purgedAt: null }, orderBy: { createdAt: 'desc' },
       select: { ...instanceFields, subscription: { select: { status: true, expiresAt: true } } },
     });
     const now = new Date();
@@ -146,6 +146,7 @@ export function registerManagedInstances(app: FastifyInstance, getSession: Sessi
     if (session?.user.role !== 'ADMIN') return reply.code(session ? 403 : 401).send({ error: 'Akses operator diperlukan.' });
     const [assigned, node] = await Promise.all([
       prisma.managedInstance.findMany({
+        where: { purgedAt: null },
         select: { ...privateInstanceFields, owner: { select: { name: true, email: true } } },
         orderBy: { createdAt: 'desc' },
       }),

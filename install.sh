@@ -306,6 +306,7 @@ esac
 if [[ -f "$pending_admin" ]]; then rm -- "$pending_admin"; fi
 
 "${compose[@]}" up -d --wait --wait-timeout 90
+"${compose[@]}" exec -T agent node engine/cli.mjs runtime rollout
 for ((attempt=1; attempt<=20; attempt++)); do
   if result=$(curl -fsS --noproxy '*' --connect-timeout 2 --max-time 3 "${curl_args[@]}" "$url/healthz" 2>/dev/null) &&
       [[ "$result" == *'"service":"zcloud-api"'* ]]; then

@@ -75,7 +75,7 @@ function assertOwned(kind, name, node, row) {
   return true;
 }
 
-export function applyDesired(node, row, sessionKey) {
+export function applyDesired(node, row, sessionKey, imageId) {
   const resource = resources(node, row);
   let id = containerId(resource);
   if (row.desired === 'deleting') {
@@ -84,9 +84,16 @@ export function applyDesired(node, row, sessionKey) {
     if (assertOwned('network', resource.network, node, row)) docker(['network', 'rm', resource.network]);
     return { status: 'deleted' };
   }
+  if (row.parked) {
+    if (id) {
+      docker(['container', 'stop', '--timeout', '8', id]);
+      docker(['container', 'rm', id]);
+    }
+    return { status: 'parked' };
+  }
   if (!id && row.desired === 'running') {
     if (row.runtime === 'whatsapp' && !sessionKey) throw new Error('Kunci sesi instance tidak tersedia.');
-    const image = docker(['image', 'inspect', runtimeImage(row.runtime), '--format', '{{.Id}}']);
+    const image = imageId ?? docker(['image', 'inspect', runtimeImage(row.runtime), '--format', '{{.Id}}']);
     if (!assertOwned('volume', resource.volume, node, row)) {
       docker(['volume', 'create', ...resource.labels, resource.volume]);
     }
@@ -113,4 +120,36 @@ export function applyDesired(node, row, sessionKey) {
     docker(['container', 'stop', '--timeout', '8', id]);
   }
   return inspectContainer(id);
+}
+
+export function replaceRuntime(node, row, sessionKey, nextImage) {
+  const resource = resources(node, row);
+  const oldContainer = containerId(resource);
+  if (row.parked || row.desired === 'deleting' || !oldContainer) return;
+  const previousImage = docker(['container', 'inspect', oldContainer, '--format', '{{.Image}}']);
+  if (previousImage === nextImage) return;
+  docker(['container', 'stop', '--timeout', '8', oldContainer]);
+  docker(['container', 'rm', oldContainer]);
+  if (row.desired === 'stopped') return;
+
+  try {
+    const started = applyDesired(node, row, sessionKey, nextImage);
+    const wait = new Int32Array(new SharedArrayBuffer(4));
+    const deadline = Date.now() + 30_000;
+    do {
+      const observed = inspectContainer(started.id);
+      if (observed.status === 'running' && observed.health === 'healthy') return;
+      if (observed.status !== 'running' || observed.health === 'unhealthy') break;
+      Atomics.wait(wait, 0, 0, 1000);
+    } while (Date.now() < deadline);
+    throw new Error('Image baru tidak sehat.');
+  } catch (error) {
+    const replacement = containerId(resource);
+    if (replacement) {
+      docker(['container', 'stop', '--timeout', '8', replacement]);
+      docker(['container', 'rm', replacement]);
+    }
+    applyDesired(node, row, sessionKey, previousImage);
+    throw error;
+  }
 }

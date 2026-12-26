@@ -1,17 +1,23 @@
-import { homedir } from 'node:os';
+import { createReadStream, mkdtempSync, rmSync } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { allocation, atomic, getInstance, getNode, openStore, reserve, saveNode, savePlan, setDesired } from './store.mjs';
-import { applyDesired, containerId, docker, inspectContainer, physicalCapacity, requireNodeEngine, resources, runtimeImage } from './docker.mjs';
+import { allocation, atomic, getInstance, getNode, openStore, reserve, saveNode, savePlan, setDesired, setParked } from './store.mjs';
+import { applyDesired, containerId, docker, inspectContainer, physicalCapacity, requireNodeEngine, replaceRuntime, resources, runtimeImage } from './docker.mjs';
 
 const help = `zCloud node engine (akses operator Docker)
   node set ID --cpu-milli NUM --memory-mib NUM
   node status
   node bootstrap
+  node rebind --yes
   plan set ID --cpu-milli NUM --memory-mib NUM
   plan list
   runtime build [whatsapp|smoke]
+  runtime rollout
+  node backup
+  node scope
   instance create ID --plan ID [--runtime whatsapp|smoke]
   instance list
   instance status|stats|logs|start|stop|restart ID
@@ -107,7 +113,7 @@ function operate(db, action, identifier, options) {
   });
 }
 
-function main(argv) {
+async function main(argv) {
   const [group, action, ...raw] = argv;
   if (!group || group === '--help') return console.log(help);
   if (group === 'runtime' && action === 'build' && raw.length <= 1) {
@@ -120,6 +126,54 @@ function main(argv) {
   process.umask(0o077);
   const db = openStore(path);
   try {
+    if (group === 'node' && action === 'scope' && !raw.length) {
+      const node = getNode(db);
+      requireNodeEngine(node);
+      return console.log(node.scope);
+    }
+    if (group === 'node' && action === 'rebind' && raw.length === 1 && raw[0] === '--yes') {
+      return show(atomic(db, () => {
+        const node = getNode(db);
+        const physical = physicalCapacity();
+        if (node.engine_id === physical.engine_id) return node;
+        if (node.cpu_milli > physical.cpu_milli || node.memory_mib > physical.memory_mib) {
+          throw new Error('Kapasitas host pengganti lebih kecil dari kuota node backup.');
+        }
+        if (docker(['container', 'ls', '--all', '--filter', `label=io.zcloud.node=${node.scope}`, '--format', '{{.ID}}'])) {
+          throw new Error('Host pengganti sudah memiliki container dengan penanda node ini.');
+        }
+        db.prepare('UPDATE node SET engine_id = ? WHERE id = 1').run(physical.engine_id);
+        return getNode(db);
+      }));
+    }
+    if (group === 'node' && action === 'backup' && !raw.length) {
+      const directory = mkdtempSync(join(tmpdir(), 'zcloud-backup-'));
+      const file = join(directory, 'node.sqlite');
+      try {
+        db.prepare('VACUUM INTO ?').run(file);
+        await pipeline(createReadStream(file), process.stdout);
+      } finally { rmSync(directory, { recursive: true, force: true }); }
+      return;
+    }
+    if (group === 'runtime' && action === 'rollout' && !raw.length) {
+      const node = getNode(db);
+      requireNodeEngine(node);
+      const image = docker(['image', 'inspect', runtimeImage('whatsapp'), '--format', '{{.Id}}']);
+      const rows = db.prepare("SELECT id FROM instances WHERE runtime = 'whatsapp' AND parked = 0 ORDER BY id").all();
+      for (const { id: identifier } of rows) {
+        try {
+          atomic(db, () => {
+            const row = getInstance(db, identifier);
+            const secret = db.prepare('SELECT secret FROM session_keys WHERE instance_id = ?').get(identifier)?.secret;
+            replaceRuntime(node, row, secret, image);
+          });
+        } catch (error) {
+          console.error(`${identifier}: ${error.message}`);
+          process.exitCode = 1;
+        }
+      }
+      return;
+    }
     if (group === 'node' && action === 'bootstrap' && !raw.length) {
       const physical = physicalCapacity();
       const existing = db.prepare('SELECT * FROM node WHERE id = 1').get();
@@ -178,6 +232,23 @@ function main(argv) {
       reserve(db, options.identifier, id(options.plan, 'Paket'), runtime, expected);
       return show(reconcile(db, options.identifier, identity));
     }
+    if (group === 'instance' && ['park', 'resume'].includes(action)) {
+      const { identifier } = args(raw);
+      const identity = process.env.ZCLOUD_INSTANCE_IDENTITY;
+      const parked = action === 'park';
+      return show(atomic(db, () => {
+        const node = getNode(db);
+        const physical = requireNodeEngine(node);
+        const row = getInstance(db, identifier, identity);
+        const secret = db.prepare('SELECT secret FROM session_keys WHERE instance_id = ?').get(identifier)?.secret;
+        if (!parked && row.parked && (node.cpu_milli > physical.cpu_milli || node.memory_mib > physical.memory_mib)) {
+          throw new Error('Kapasitas CPU/RAM node tidak cukup untuk paket ini.');
+        }
+        setParked(db, row, parked);
+        const observed = applyDesired(node, { ...row, parked }, secret);
+        return { ...row, parked, observed };
+      }));
+    }
     if (group === 'instance' && action === 'list' && !raw.length) {
       return show(db.prepare('SELECT * FROM instances ORDER BY id').all());
     }
@@ -204,5 +275,5 @@ function main(argv) {
   }
 }
 
-try { main(process.argv.slice(2)); }
+try { await main(process.argv.slice(2)); }
 catch (error) { console.error(`zCloud: ${error.message}`); process.exitCode = 1; }

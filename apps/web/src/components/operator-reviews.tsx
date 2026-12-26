@@ -11,7 +11,7 @@ type Review = { id: string; status: 'PENDING' | 'APPROVED'; provisioningIssue?: 
 
 export type ReviewQueue = {
   trials: Review[];
-  invoices: (Review & { number: string; amountIDR: number; order: { plan: { name: string } } })[];
+  invoices: (Review & { number: string; amountIDR: number; order: { type?: string; plan: { name: string } } })[];
   manualInvoicesEnabled: boolean;
 };
 
@@ -23,7 +23,8 @@ export function OperatorReviews({ queue, busy, decide }: {
   const rows = [
     ...queue.trials.map(trial => ({ ...trial, resource: 'trial' as const, label: 'Trial Play', reference: '' })),
     ...queue.invoices.map(invoice => ({ ...invoice, resource: 'invoice' as const,
-      label: invoice.order.plan.name, reference: `${invoice.number} · ${formatIDR(invoice.amountIDR)}` })),
+      label: invoice.order.type === 'RENEWAL' ? `Perpanjangan ${invoice.order.plan.name}` : invoice.order.plan.name,
+      reference: `${invoice.number} · ${formatIDR(invoice.amountIDR)}` })),
   ];
 
   return (

@@ -8,7 +8,7 @@ type Review = { Params: { resource: string; id: string }; Body: { decision?: str
 const invoiceFields = {
   id: true, number: true, amountIDR: true, provisioningIssue: true,
   user: { select: { name: true, email: true } },
-  order: { select: { plan: { select: { name: true } } } },
+  order: { select: { type: true, plan: { select: { name: true } } } },
 } as const;
 
 export function registerOperatorReview(app: FastifyInstance, getSession: SessionLookup, wakeProvisioning: () => void) {
@@ -23,12 +23,12 @@ export function registerOperatorReview(app: FastifyInstance, getSession: Session
       }),
       checkoutEnabled ? [] : prisma.invoice.findMany({
         where: { status: 'PENDING', dueAt: { gt: new Date() }, payments: { none: {} },
-          order: { status: 'PENDING', type: 'NEW' }, user: { status: 'ACTIVE' } },
+          order: { status: 'PENDING', type: { in: ['NEW', 'RENEWAL'] } }, user: { status: 'ACTIVE' } },
         orderBy: { dueAt: 'asc' }, take: 30,
         select: invoiceFields,
       }),
       prisma.invoice.findMany({
-        where: { status: 'PAID', subscriptionId: null, order: { status: 'PAID', type: 'NEW' } },
+        where: { status: 'PAID', subscriptionId: null, order: { status: 'PAID', type: { in: ['NEW', 'RENEWAL'] } } },
         orderBy: { paidAt: 'asc' }, take: 30, select: invoiceFields,
       }),
     ]);
@@ -75,7 +75,7 @@ export function registerOperatorReview(app: FastifyInstance, getSession: Session
         if (!invoice) return false;
         const result = await tx.invoice.updateMany({
           where: { id, status: 'PENDING', dueAt: { gt: now }, payments: { none: {} },
-            order: { status: 'PENDING', type: 'NEW' }, user: { status: 'ACTIVE' } },
+            order: { status: 'PENDING', type: { in: ['NEW', 'RENEWAL'] } }, user: { status: 'ACTIVE' } },
           data: approve ? { status: 'PAID', paidAt: now } : { status: 'CANCELLED', cancelledAt: now },
         });
         if (!result.count) return false;

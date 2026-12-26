@@ -30,7 +30,8 @@ export function openStore(directory) {
       memory_mib INTEGER NOT NULL,
       runtime TEXT NOT NULL CHECK (runtime IN ('whatsapp', 'smoke')),
       desired TEXT NOT NULL CHECK (desired IN ('running', 'stopped', 'deleting')),
-      identity TEXT
+      identity TEXT,
+      parked INTEGER NOT NULL DEFAULT 0 CHECK (parked IN (0, 1))
     ) STRICT;
     CREATE TABLE IF NOT EXISTS session_keys (
       instance_id TEXT PRIMARY KEY REFERENCES instances(id) ON DELETE CASCADE,
@@ -38,7 +39,9 @@ export function openStore(directory) {
     ) STRICT;
   `);
   atomic(db, () => {
-    if (!db.prepare('PRAGMA table_info(instances)').all().some(column => column.name === 'identity')) {
+    const columns = new Set(db.prepare('PRAGMA table_info(instances)').all().map(column => column.name));
+    if (!columns.has('parked')) db.exec('ALTER TABLE instances ADD COLUMN parked INTEGER NOT NULL DEFAULT 0 CHECK (parked IN (0, 1))');
+    if (!columns.has('identity')) {
       db.exec('ALTER TABLE instances ADD COLUMN identity TEXT');
     }
     db.exec("UPDATE instances SET identity = lower(hex(randomblob(16))) WHERE identity IS NULL");
@@ -68,7 +71,7 @@ export const allocation = db => db.prepare(`
   SELECT coalesce(sum(cpu_milli), 0) AS cpu_milli,
          coalesce(sum(memory_mib), 0) AS memory_mib,
          count(*) AS instances
-  FROM instances
+  FROM instances WHERE parked = 0
 `).get();
 
 export function saveNode(db, name, cpu, memory, physical) {
@@ -105,12 +108,25 @@ export function getInstance(db, id, expectedIdentity) {
   return row;
 }
 
+function requireCapacity(db, node, cpu, memory) {
+  const used = allocation(db);
+  if (used.cpu_milli + cpu > node.cpu_milli || used.memory_mib + memory > node.memory_mib) {
+    throw new Error('Kapasitas CPU/RAM node tidak cukup untuk paket ini.');
+  }
+}
+
+export function setParked(db, row, parked) {
+  if (row.desired === 'deleting') throw new Error('Instance sedang dihapus.');
+  if (!parked && row.parked) requireCapacity(db, getNode(db), row.cpu_milli, row.memory_mib);
+  db.prepare('UPDATE instances SET parked = ? WHERE id = ?').run(Number(parked), row.id);
+}
+
 export function reserve(db, id, planId, runtime, expected) {
   return atomic(db, () => {
     const node = getNode(db);
     const existing = db.prepare('SELECT * FROM instances WHERE id = ?').get(id);
     if (existing) {
-      if ((expected && (existing.identity !== expected.identity || existing.cpu_milli !== expected.cpu || existing.memory_mib !== expected.memory)) || existing.plan_id !== planId || existing.runtime !== runtime || existing.desired === 'deleting') {
+      if ((expected && (existing.identity !== expected.identity || existing.cpu_milli !== expected.cpu || existing.memory_mib !== expected.memory)) || existing.parked || existing.plan_id !== planId || existing.runtime !== runtime || existing.desired === 'deleting') {
         throw new Error('ID instance sudah dipakai oleh konfigurasi lain atau sedang dihapus.');
       }
       return existing;
@@ -120,10 +136,7 @@ export function reserve(db, id, planId, runtime, expected) {
     if (expected && (plan.cpu_milli !== expected.cpu || plan.memory_mib !== expected.memory)) {
       throw new Error('Batas CPU/RAM paket node berbeda dari pesanan.');
     }
-    const used = allocation(db);
-    if (used.cpu_milli + plan.cpu_milli > node.cpu_milli || used.memory_mib + plan.memory_mib > node.memory_mib) {
-      throw new Error('Kapasitas CPU/RAM node tidak cukup untuk paket ini.');
-    }
+    requireCapacity(db, node, plan.cpu_milli, plan.memory_mib);
     db.prepare("INSERT INTO instances (id, plan_id, cpu_milli, memory_mib, runtime, desired, identity) VALUES (?, ?, ?, ?, ?, 'running', ?)")
       .run(id, planId, plan.cpu_milli, plan.memory_mib, runtime, expected?.identity ?? randomUUID().replaceAll('-', ''));
     if (runtime === 'whatsapp') {
@@ -136,6 +149,7 @@ export function reserve(db, id, planId, runtime, expected) {
 export function setDesired(db, id, desired, expectedIdentity) {
   return atomic(db, () => {
     const row = getInstance(db, id, expectedIdentity);
+    if (row.parked && desired === 'running') throw new Error('Langganan instance belum aktif.');
     if (row.desired === 'deleting' && desired !== 'deleting') {
       throw new Error('Instance sedang dihapus.');
     }

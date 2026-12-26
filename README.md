@@ -32,6 +32,10 @@ Kode bot digunakan bersama. Konfigurasi, database lokal, dan sesi WhatsApp disim
 2. Operator buka **Panel Operator → Pengajuan pelanggan**, lalu pilih **Terima trial**. Untuk invoice yang dibayar manual, pilih **Konfirmasi bayar** setelah dana diterima. Jika pembayaran online aktif, pembayaran terverifikasi langsung memulai proses pembuatan bot.
 3. Bot dibuat sesuai paket dan muncul otomatis di **Instance Saya** setelah siap. Jika statusnya **Menunggu kapasitas node**, sistem akan mencoba lagi setelah kuota tersedia. Instance yang berhenti masih memakai alokasi paketnya.
 
+Untuk memperpanjang paket berbayar, buka **Billing & Paket → Perpanjang langganan**, lalu pilih **Perpanjang bot ini**. Setelah pembayaran dikonfirmasi, masa aktif bertambah pada instance yang sama. Sesi WhatsApp, konfigurasi, dan database tetap digunakan.
+
+Saat langganan kedaluwarsa, bot dihentikan dan kuota CPU/RAM dilepas. Data tetap tersedia untuk perpanjangan, yang akan mengambil kuota lagi jika diperlukan. Operator dapat mengaktifkan penghapusan data yang sudah diarsipkan dengan mengisi `ZCLOUD_EXPIRED_RETENTION_DAYS` di `/opt/zcloud/.env` lalu menjalankan ulang installer. Nilai awal `0` menyimpan data arsip. Siapkan backup dan tentukan masa retensi sebelum mengaktifkan penghapusan otomatis.
+
 ## Hubungkan WhatsApp
 
 Pelanggan buka **Instance Saya → pilih bot → WhatsApp**, lalu pilih salah satu metode.
@@ -50,3 +54,27 @@ git pull --ff-only && sudo bash install.sh
 ```
 
 Jika instalasi awal memakai folder khusus, jalankan installer dengan opsi `--dir` yang sama.
+
+Installer memperbarui image bot yang sedang berjalan satu per satu sambil memakai kembali volume dan kunci sesi yang sama. Jika pemeriksaan kesehatan image baru gagal, installer mencoba menjalankan kembali image sebelumnya dan melaporkan instance yang gagal. Bot yang berhenti menggunakan image terbaru ketika dinyalakan.
+
+## Backup dan pemulihan akun
+
+Jalankan backup dari checkout pada waktu pemeliharaan. Bot aktif dan API berhenti sementara selama penyalinan untuk menjaga konsistensi data.
+
+```bash
+sudo bash backup.sh /var/backups/zcloud
+```
+
+Backup berisi dump database web, salinan SQLite node beserta kunci sesi, dan arsip tiap volume bot. Folder dibuat dengan akses terbatas dan ditandai `COMPLETE` setelah diperiksa. Simpan salinan backup di luar VPS melalui penyimpanan privat. Cadangkan juga file deployment `.env` secara terpisah karena berisi kredensial dan konfigurasi layanan. [Panduan pemulihan backup](infra/restore.md)
+
+Jika pelanggan lupa kata sandi, operator memverifikasi identitasnya terlebih dahulu dan kemudian membuat tautan pemulihan dari folder deployment.
+
+```bash
+sudo docker compose exec -T api node apps/api/dist/reset-password-link.js pelanggan@example.com
+```
+
+Kirim tautan kepada pemilik akun melalui kanal privat. Tautan berlaku 30 menit dan hanya bisa dipakai sekali. Kata sandi baru dimasukkan di web dan semua sesi login lama dicabut.
+
+## Pengujian
+
+Jalankan `pnpm test` untuk menguji lifecycle engine, backup SQLite dan pembaruan runtime. Uji API dengan PostgreSQL membutuhkan `ZCLOUD_TEST_DATABASE_URL` dan build API. GitHub Actions menjalankan pemeriksaan ini secara otomatis.

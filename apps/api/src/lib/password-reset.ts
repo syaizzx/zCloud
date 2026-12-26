@@ -1,0 +1,37 @@
+import type { FastifyInstance } from 'fastify';
+import { prisma } from '@zcloud/database';
+import { checkRateLimit, getClientIp, hashPassword, hashSessionToken, isSameOrigin, secureSession, SESSION_COOKIE_NAME } from './auth.js';
+
+export function registerPasswordReset(app: FastifyInstance) {
+  app.post<{ Body: { token?: string; password?: string } }>('/api/auth/reset-password', async (request, reply) => {
+    if (!isSameOrigin(request)) return reply.code(403).send({ error: 'Permintaan lintas origin ditolak.' });
+    if (!checkRateLimit(`reset:${getClientIp(request)}`, 10)) {
+      return reply.code(429).send({ error: 'Terlalu banyak percobaan. Coba kembali nanti.' });
+    }
+    const { token, password } = request.body ?? {};
+    if (typeof token !== 'string' || !/^[a-zA-Z0-9_-]{43}$/.test(token) ||
+        typeof password !== 'string' || password.length < 12 || password.length > 128) {
+      return reply.code(400).send({ error: 'Tautan reset atau kata sandi baru tidak valid.' });
+    }
+    const tokenHash = hashSessionToken(token);
+    const entry = await prisma.passwordReset.findUnique({ where: { tokenHash } });
+    if (!entry || entry.expiresAt <= new Date()) return reply.code(400).send({ error: 'Tautan reset sudah tidak berlaku.' });
+
+    const passwordHash = await hashPassword(password);
+    const changed = await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${entry.userId} FOR UPDATE`;
+      const used = await tx.passwordReset.deleteMany({
+        where: { tokenHash, expiresAt: { gt: new Date() }, user: { status: 'ACTIVE' } },
+      });
+      if (!used.count) return false;
+      await tx.user.update({ where: { id: entry.userId }, data: { passwordHash } });
+      await tx.passwordReset.deleteMany({ where: { userId: entry.userId } });
+      await tx.session.updateMany({ where: { userId: entry.userId, revokedAt: null }, data: { revokedAt: new Date() } });
+      await tx.auditLog.create({ data: { actorId: entry.userId, action: 'auth.password_reset', targetType: 'User', targetId: entry.userId } });
+      return true;
+    });
+    if (!changed) return reply.code(400).send({ error: 'Tautan reset sudah tidak berlaku.' });
+    reply.clearCookie(SESSION_COOKIE_NAME, { path: '/', secure: secureSession, httpOnly: true, sameSite: 'lax' });
+    return { ok: true };
+  });
+}

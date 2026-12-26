@@ -228,6 +228,7 @@ export function AuthForm({ mode }: AuthFormProps) {
             )}
           </form>
 
+          {!isRegister && <Link href="/reset-password" className="mt-4 inline-block text-sm font-semibold text-[#1948c8]">Lupa kata sandi?</Link>}
           <p className="mt-5 text-sm text-slate-500">
             {isRegister ? 'Sudah punya akun?' : 'Belum punya akun?'}{' '}
             <Link href={isRegister ? '/masuk' : '/daftar'} className="font-semibold text-[#1948c8] underline underline-offset-4">

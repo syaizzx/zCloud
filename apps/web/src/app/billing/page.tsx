@@ -8,7 +8,7 @@ import { AppShell } from '@/components/app-shell';
 import { StatusBadge } from '@/components/status-badge';
 import { type PlanItem, formatCpu, formatDate, formatIDR, formatRam } from '@/lib/format';
 
-import { invoiceProgress, type BillingOverview } from '@/lib/billing';
+import { canRenew, invoiceProgress, type BillingOverview } from '@/lib/billing';
 import { panelRequest } from '@/lib/instances';
 import { usePolling } from '@/lib/use-polling';
 
@@ -61,15 +61,16 @@ export default function BillingPage() {
     }
   }
 
-  async function handleOrder(slug: string) {
-    setBusySlug(slug);
+  async function handleOrder(slug: string, subscriptionId?: string) {
+    const key = subscriptionId ?? slug;
+    setBusySlug(key);
     setNotice(null);
     try {
-      const idempotencyKey = orderKeys.current[slug] ??= crypto.randomUUID();
+      const idempotencyKey = orderKeys.current[key] ??= crypto.randomUUID();
       const res = await fetch('/api/billing/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ plan: slug, idempotencyKey }),
+        body: JSON.stringify({ plan: slug, subscriptionId, idempotencyKey }),
       });
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
@@ -90,7 +91,7 @@ export default function BillingPage() {
           isError: false,
         });
       }
-      if (res.ok) delete orderKeys.current[slug];
+      if (res.ok) delete orderKeys.current[key];
       setRevision(value => value + 1);
     } catch {
       setNotice({ text: 'Tidak dapat terhubung ke server API.', isError: true });
@@ -101,6 +102,7 @@ export default function BillingPage() {
 
   const trialClaimed = Boolean(overview?.user?.trialClaim);
   const invoices = overview?.invoices ?? [];
+  const renewable = overview?.subscriptions.filter(canRenew) ?? [];
 
   return (
     <AppShell userName={overview?.user?.name ?? 'Memuat...'} userEmail={overview?.user?.email ?? ''} operator={overview?.user?.role === 'ADMIN'}>
@@ -127,6 +129,25 @@ export default function BillingPage() {
         </div>
       )}
 
+      {renewable.length > 0 && (
+        <section id="perpanjangan" className="mb-6 rounded-2xl border border-slate-200 bg-white p-5">
+          <h2 className="font-semibold">Perpanjang langganan</h2>
+          <ul className="mt-2 divide-y divide-slate-100">
+            {renewable.map(sub => (
+              <li key={sub.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
+                <div>
+                  <p className="font-semibold">{sub.managedInstance?.name ?? sub.label ?? sub.plan.name}</p>
+                  <p className="text-xs text-slate-600">Berakhir {formatDate(sub.expiresAt)} · {formatIDR(sub.plan.priceIDR)}</p>
+                </div>
+                <button type="button" disabled={busySlug !== null} onClick={() => void handleOrder(sub.plan.slug, sub.id)}
+                  className="rounded-xl bg-[#1948c8] px-3 py-2 font-semibold text-white disabled:opacity-50">
+                  {busySlug === sub.id ? 'Memproses…' : 'Perpanjang bot ini'}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <section className="mb-6 grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
         {plans.map(plan => {
           const disabled = (plan.isTrial && trialClaimed) || busySlug !== null;
@@ -199,12 +220,12 @@ export default function BillingPage() {
                 invoices.map(inv => (
                   <tr key={inv.id} className="border-b border-slate-100 last:border-0">
                     <td className="font-mono-code py-3 pr-4 text-xs">{inv.number}</td>
-                    <td className="py-3 pr-4">{inv.order?.plan?.name ?? 'Paket'}</td>
+                    <td className="py-3 pr-4">{inv.order?.plan?.name ?? 'Paket'}{inv.order?.type === 'RENEWAL' && ' · Perpanjangan'}</td>
                     <td className="py-3 pr-4">{formatIDR(inv.amountIDR)}</td>
                     <td className="py-3 pr-4">
                       <StatusBadge label={inv.status} />
                       {invoiceProgress(inv) && <p className="mt-1 text-xs text-slate-600">{invoiceProgress(inv)}</p>}
-                      {inv.subscription?.managedInstance && (
+                      {inv.subscription?.managedInstance && !inv.subscription.managedInstance.purgedAt && (
                         <Link className="mt-1 block text-xs text-[#1948c8]" href={`/instances/${inv.subscription.managedInstance.id}`}>Lihat instance</Link>
                       )}
                       {overview?.checkoutEnabled && inv.status === 'PENDING' && (

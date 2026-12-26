@@ -9,7 +9,7 @@ const cli = fileURLToPath(new URL('./cli.mjs', import.meta.url));
 const socket = process.env.ZCLOUD_AGENT_SOCKET ?? '/var/lib/zcloud-agent/agent.sock';
 const idPattern = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const identityPattern = /^[a-f0-9]{32}$/;
-const actions = new Set(['status', 'stats', 'logs', 'start', 'stop', 'restart', 'pair', 'pairing', 'cancel-pairing', 'whatsapp-status']);
+const actions = new Set(['status', 'stats', 'logs', 'start', 'stop', 'restart', 'pair', 'pairing', 'cancel-pairing', 'whatsapp-status', 'park', 'resume', 'purge']);
 
 function requestArgs(input) {
   if (input.action === 'capacity') return ['node', 'status'];
@@ -27,6 +27,7 @@ function requestArgs(input) {
   if (!actions.has(input.action) || !idPattern.test(input.engineId ?? '') || !identityPattern.test(input.identity ?? '')) {
     throw new Error('invalid_request');
   }
+  if (input.action === 'purge') return ['instance', 'delete', input.engineId, '--yes'];
   const args = ['instance', input.action, input.engineId];
   if (input.action === 'pair') {
     if (input.method === 'qr') args.push('--method', 'qr');
@@ -70,7 +71,7 @@ const server = createServer(async (request, response) => {
     send(200, JSON.parse(stdout));
   } catch (error) {
     const code = error?.stderr?.includes('tidak ditemukan') ? 'missing_instance' : 'engine_unavailable';
-    if (input.action === 'provision' && error?.stderr?.includes('Kapasitas CPU/RAM node tidak cukup')) {
+    if (['provision', 'resume'].includes(input.action) && error?.stderr?.includes('Kapasitas CPU/RAM node tidak cukup')) {
       return send(409, { error: 'capacity' });
     }
     if (input.action === 'provision' && /Batas CPU\/RAM paket node berbeda|Paket [a-z0-9-]+ tidak ditemukan/.test(error?.stderr ?? '')) {
