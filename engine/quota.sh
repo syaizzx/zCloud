@@ -3,8 +3,7 @@ set -eu
 fail() { echo "Kuota XFS: $*" >&2; exit 1; }
 action=${1:-}
 [ "$(stat -f -c %T /storage)" = xfs ] || fail 'Direktori harus berada di filesystem XFS.'
-state=$(xfs_quota -x -c 'state -p' /storage)
-printf '%s\n' "$state" | grep -q 'Enforcement: ON' || fail 'Aktifkan project quota pada mount XFS.'
+project-quota check || fail 'Aktifkan project quota pada mount XFS.'
 [ "$action" != check ] || exit 0
 name=$2
 project=$3
@@ -24,7 +23,7 @@ if [ "$action" = delete ]; then
   actual=$(xfs_io -c "stat" "$path" | awk '/fsxattr.projid/ {print $NF}')
   [ "$actual" = "$project" ] || fail 'Project ID volume berbeda.'
   rm -rf -- "$path"
-  xfs_quota -x -c "limit -p bsoft=0 bhard=0 $project" /storage
+  project-quota set "$project" 0
   exit 0
 fi
 
@@ -34,8 +33,13 @@ case "$action" in
       mkdir -m 0700 "$path"
       chown 1000:1000 "$path"
     fi
-    xfs_quota -x -c "project -s -p $path $project" /storage
-    xfs_quota -x -c "limit -p bsoft=0 bhard=${mib}m $project" /storage
+    actual=$(xfs_io -c stat "$path" | awk '/fsxattr.projid/ {print $NF}')
+    if [ "$actual" != "$project" ]; then
+      [ "$actual" = 0 ] && [ -z "$(ls -A "$path")" ] || fail 'Direktori memakai project lain atau berisi data.'
+      xfs_io -c "chproj $project" "$path"
+    fi
+    xfs_io -c 'chattr +P' "$path"
+    project-quota set "$project" "$mib"
     ;;
   verify|resize) [ -d "$path" ] || fail 'Direktori volume tidak ditemukan.' ;;
   *) fail 'Aksi tidak valid.' ;;
@@ -45,8 +49,6 @@ if [ "$actual" != "$project" ]; then
   fail 'Project ID tidak terpasang.'
 fi
 if [ "$action" = resize ]; then
-  xfs_quota -x -c "limit -p bsoft=0 bhard=${mib}m $project" /storage
+  project-quota set "$project" "$mib"
 fi
-quota=$(xfs_quota -x -c "quota -p -b -N $project" /storage)
-printf '%s\n' "$quota" | awk -v hard="$((mib * 1024))" '$4 == hard {ok=1} END {exit !ok}' ||
-  fail 'Batas disk tidak masuk ke konfigurasi kernel.'
+project-quota verify "$project" "$mib" || fail 'Batas disk tidak masuk ke konfigurasi kernel.'

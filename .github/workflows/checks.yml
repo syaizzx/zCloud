@@ -54,17 +54,24 @@ jobs:
           quota_action() {
             docker run --rm --network none --cap-drop ALL --cap-add SYS_ADMIN --cap-add CHOWN \
               --cap-add DAC_OVERRIDE --cap-add FOWNER --security-opt no-new-privileges \
-              --mount "type=bind,source=$root,target=/storage" zcloud-quota:local "$1" "$volume" 17 "$2"
+              --mount "type=bind,source=$root,target=/storage" zcloud-quota:local "$1" "${3:-$volume}" "${4:-17}" "$2"
           }
+          other_volume=zc-0123456789abcdef0123456789abcdef-other-session
           quota_action create 8
+          quota_action create 8 "$other_volume" 18
           quota_action verify 8
           write_file() {
             docker run --rm --user 1000:1000 --network none --mount "type=bind,source=$root/$volume,target=/data" \
               --entrypoint dd zcloud-quota:local if=/dev/zero of=/data/test bs=1M count=12 conv=fsync
           }
           if write_file 2>failure.log; then exit 1; fi
-          grep -i 'Disk quota exceeded' failure.log
+          grep -Ei 'Disk quota exceeded|No space left on device' failure.log
+          docker run --rm --network none --user 1000:1000 --mount "type=bind,source=$root/$other_volume,target=/data" \
+            --entrypoint dd zcloud-quota:local if=/dev/zero of=/data/marker bs=1M count=1 conv=fsync
           quota_action resize 16
           write_file
           quota_action delete 16
           sudo test ! -e "$root/$volume"
+          sudo test -s "$root/$other_volume/marker"
+          quota_action verify 8 "$other_volume" 18
+          quota_action delete 8 "$other_volume" 18
