@@ -1,3 +1,4 @@
+import { passwordError } from './password-policy.js';
 import type { FastifyInstance } from 'fastify';
 import { prisma, type Prisma } from '@zcloud/database';
 import { authOrigin, createSessionToken, checkRateLimit, getClientIp, hashPassword, hashSessionToken, isSameOrigin, secureSession, SESSION_COOKIE_NAME } from './auth.js';
@@ -19,18 +20,20 @@ export function registerPasswordReset(app: FastifyInstance) {
     }
     const { token, password } = request.body ?? {};
     if (typeof token !== 'string' || !/^[a-zA-Z0-9_-]{43}$/.test(token) ||
-        typeof password !== 'string' || password.length < 12 || password.length > 128) {
+        typeof password !== 'string') {
       return reply.code(400).send({ error: 'Tautan reset atau kata sandi baru tidak valid.' });
     }
     const tokenHash = hashSessionToken(token);
-    const entry = await prisma.passwordReset.findUnique({ where: { tokenHash } });
+    const entry = await prisma.passwordReset.findUnique({ where: { tokenHash }, include: { user: { select: { role: true } } } });
     if (!entry || entry.expiresAt <= new Date()) return reply.code(400).send({ error: 'Tautan reset sudah tidak berlaku.' });
 
+    const error = passwordError(password, entry.user.role === 'ADMIN');
+    if (error) return reply.code(400).send({ error });
     const passwordHash = await hashPassword(password);
     const changed = await prisma.$transaction(async tx => {
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${entry.userId} FOR UPDATE`;
       const used = await tx.passwordReset.deleteMany({
-        where: { tokenHash, expiresAt: { gt: new Date() }, user: { status: 'ACTIVE' } },
+        where: { tokenHash, expiresAt: { gt: new Date() }, user: { status: 'ACTIVE', role: entry.user.role } },
       });
       if (!used.count) return false;
       await tx.user.update({ where: { id: entry.userId }, data: { passwordHash } });

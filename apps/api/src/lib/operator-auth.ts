@@ -1,3 +1,4 @@
+import { smtpError } from './smtp-error.js';
 import { prisma } from '@zcloud/database';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { checkRateLimit, isSameOrigin, verifyPassword } from './auth.js';
@@ -135,9 +136,10 @@ export function registerOperatorAuth(app: FastifyInstance, getSession: OperatorL
           ? await sendAccountEmail(result.email, 'Atur ulang kata sandi zCloud', `Tautan reset berlaku 30 menit.\n\n${result.resetLink}`)
           : await sendVerification(result.email);
         if (!sent) return reply.code(409).send({ error: result.smtpTest ? 'SMTP belum aktif.' : 'Tautan email tidak dapat dikirim untuk akun ini.' });
-      } catch {
-        app.log.warn('Pengiriman email oleh operator gagal.');
-        return reply.code(502).send({ error: 'Server SMTP gagal mengirim email.' });
+      } catch (reason) {
+        const error = smtpError(reason);
+        app.log.warn(error);
+        return reply.code(502).send({ error });
       }
     }
     return { ok: true };

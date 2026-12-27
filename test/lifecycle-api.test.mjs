@@ -105,7 +105,10 @@ test('paid renewal preserves customer data; operator enrollment and access contr
       assert.equal(response.status, 200);
       return response.json();
     };
-    const password = 'original-fixture-password';
+    for (const weak of ['Abc1234', 'onlyletters', '12345678']) {
+      assert.equal((await post('/api/auth/register', { name: 'Fixture', email: 'weak@example.test', password: weak })).status, 400);
+    }
+    const password = 'original-fixture-password1';
     async function register(email) {
       const create = () => post('/api/auth/register', { email, name: 'Fixture User', password });
       const response = await create();
@@ -299,14 +302,14 @@ test('paid renewal preserves customer data; operator enrollment and access contr
     const purged = await post('/api/billing/orders', { plan: 'starter', subscriptionId: original.id }, buyer);
     assert.equal(purged.status, 409);
 
-    const changedPassword = 'changed-fixture-password';
+    const changedPassword = 'changed-fixture-password2';
     assert.equal((await post('/api/account/security/password', { currentPassword: password, newPassword: changedPassword }, buyer)).status, 200);
     assert.equal((await fetch(origin + '/api/auth/me', { headers: { cookie: buyer } })).status, 401);
     assert.equal((await post('/api/auth/login', { email: buyerEmail, password: changedPassword })).status, 200);
     const { stdout } = await run(process.execPath, ['apps/api/dist/reset-password-link.js', buyerEmail], { env });
     const token = new URL(stdout.trim()).hash.slice(1);
     assert.equal((await db.passwordReset.findUnique({ where: { tokenHash: token } })), null);
-    const updatedPassword = 'a different test password';
+    const updatedPassword = 'NewPass3';
     const reset = () => post('/api/auth/reset-password', { token, password: updatedPassword });
     assert.deepEqual((await Promise.all([reset(), reset()])).map(result => result.status).sort(), [200, 400]);
     assert.equal((await fetch(origin + '/api/auth/me', { headers: { cookie: buyer } })).status, 401);

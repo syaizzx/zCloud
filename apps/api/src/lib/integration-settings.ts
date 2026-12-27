@@ -127,6 +127,8 @@ function smtpSettings(input: Input, current: SmtpSettings | null): SmtpSettings 
   const from = value(input.from, 254);
   const port = input.port;
   const tls = input.tls;
+  if (host === 'smtp.google.com') throw new InvalidIntegration('Untuk Gmail gunakan smtp.gmail.com dengan STARTTLS 587 atau TLS 465.');
+  if (host === 'smtp.gmail.com' && port === 2525) throw new InvalidIntegration('Gmail memerlukan STARTTLS 587 atau TLS 465.');
   // Panel settings use authenticated SMTP submission ports and a DNS hostname.
   const domain = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
   if (!domain.test(host) || !isAccountEmail(from) || typeof port !== 'number' ||
@@ -139,7 +141,9 @@ function smtpSettings(input: Input, current: SmtpSettings | null): SmtpSettings 
   const password = value(input.serviceSecret ?? '', 1024, false) ||
     (sameHost && current?.username === username ? current.password : '');
   if (!username || !password) throw new InvalidIntegration('Isi username dan kata sandi SMTP.');
-  return { host, port, tls, from, username, password };
+  // Google displays app passwords in four groups of four characters.
+  const grouped = /^[a-z]{4}( [a-z]{4}){3}$/i.test(password);
+  return { host, port, tls, from, username, password: host === 'smtp.gmail.com' && grouped ? password.replaceAll(' ', '') : password };
 }
 
 export async function changeIntegration(tx: Prisma.TransactionClient, id: unknown, mode: unknown, input: unknown) {

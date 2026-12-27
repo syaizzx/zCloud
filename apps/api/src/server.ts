@@ -1,3 +1,4 @@
+import { passwordError } from './lib/password-policy.js';
 import { readIntegrationStatus } from './lib/integration-settings.js';
 import { oauthProviders, registerOAuth } from './lib/oauth.js';
 import { emailVerificationRequired, registerEmailVerification, sendVerification, verifyNotice, verifiedAccount } from './lib/email-verification.js';
@@ -168,9 +169,8 @@ app.post<{ Body: { name?: string; email?: string; password?: string; plan?: stri
     if (!isAccountEmail(email)) {
       return reply.code(400).send({ error: 'Masukkan alamat email yang valid.' });
     }
-    if (password.length < 12 || password.length > 128) {
-      return reply.code(400).send({ error: 'Gunakan kata sandi dengan 12–128 karakter.' });
-    }
+    const error = passwordError(password);
+    if (error) return reply.code(400).send({ error });
 
     const passwordHash = await hashPassword(password);
     const registrationOpen = await prisma.$transaction(async tx => {

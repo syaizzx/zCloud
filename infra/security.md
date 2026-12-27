@@ -20,6 +20,10 @@ Sesi aktivasi hanya memberi akses ke penyetelan 2FA. SMTP tidak diperlukan untuk
 
 Buka **Panel Admin → Pengguna & Akses → Verifikasi & pengiriman email → Atur SMTP**. Isi hostname publik, alamat pengirim, username, dan kata sandi SMTP dari penyedia Anda. Gunakan STARTTLS pada port 587 atau 2525, atau TLS pada port 465. Simpan dengan kata sandi admin dan kode authenticator terbaru. Pilih **Kirim email uji** untuk mengecek pengiriman ke alamat operator.
 
+Untuk Gmail, gunakan `smtp.gmail.com` dan STARTTLS 587 atau TLS 465. Isi username dan alamat pengirim dengan alamat Gmail lengkap. Aktifkan Verifikasi 2 Langkah Google dan buat [Sandi Aplikasi](https://myaccount.google.com/apppasswords) 16 karakter. Jika opsi ini tidak tersedia, periksa kebijakan akun Google Workspace. Saat mengganti host, masukkan kembali username dan sandi. Setelah uji berhasil, cek kotak masuk dan spam. Penerimaan pesan oleh server SMTP belum menjamin pesan masuk ke kotak utama.
+
+Sandi baru di web harus mengandung huruf dan angka, minimal 8 karakter untuk pelanggan dan 12 karakter untuk operator. Batas maksimum 128 karakter. Aturan ini berlaku saat membuat atau mengganti sandi. Akun lama tetap bisa masuk dengan sandi sebelumnya.
+
 Akun pelanggan baru pada domain HTTPS wajib memverifikasi email. Setelah SMTP aktif, zCloud mengirim tautan verifikasi ketika pelanggan mendaftar. Pelanggan menetapkan kata sandi melalui tautan itu. Operator juga dapat mengirim ulang tautan atau mengirim tautan reset dari **Manajemen pengguna**. Jika SMTP belum tersedia, operator dapat membuat tautan sekali pakai dari terminal.
 
 ```bash

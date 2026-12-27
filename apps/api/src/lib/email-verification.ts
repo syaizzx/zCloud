@@ -1,3 +1,4 @@
+import { passwordError } from './password-policy.js';
 import type { FastifyInstance } from 'fastify';
 import { Resolver } from 'node:dns/promises';
 import { isIP } from 'node:net';
@@ -28,10 +29,11 @@ async function publicAddress(host: string) {
   const resolver = new Resolver({ timeout: 2500, tries: 1 });
   const results = await Promise.allSettled([resolver.resolve4(host), resolver.resolve6(host)]);
   const addresses = results.flatMap(result => result.status === 'fulfilled' ? result.value : []);
-  if (!addresses.length || addresses.some(address => {
+  if (!addresses.length) throw Object.assign(new Error(), { code: 'EDNS' });
+  if (addresses.some(address => {
     const ip = ipaddr.process(address);
     return ip.range() !== 'unicast' || (ip.kind() === 'ipv6' && !(ip as ipaddr.IPv6).match(ipaddr.IPv6.parse('2000::'), 3));
-  })) throw new Error('Hostname SMTP harus mengarah ke alamat publik.');
+  })) throw Object.assign(new Error(), { code: 'EPRIVATE' });
   return addresses[0]!;
 }
 
@@ -81,12 +83,14 @@ export function registerEmailVerification(app: FastifyInstance) {
     if (!checkRateLimit(`verification-token:${getClientIp(request)}`, 15)) return reply.code(429).send({ error: 'Coba lagi nanti.' });
     const { token, password } = request.body ?? {};
     if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token) ||
-        typeof password !== 'string' || password.length < 12 || password.length > 128) {
+        typeof password !== 'string') {
       return reply.code(400).send({ error: 'Tautan atau kata sandi tidak valid.' });
     }
     const tokenHash = hashSessionToken(token);
     const entry = await prisma.emailVerification.findUnique({ where: { tokenHash } });
     if (!entry || entry.expiresAt <= new Date()) return reply.code(400).send({ error: 'Tautan verifikasi sudah tidak berlaku.' });
+    const error = passwordError(password);
+    if (error) return reply.code(400).send({ error });
     const passwordHash = await hashPassword(password);
     const verified = await prisma.$transaction(async tx => {
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${entry.userId} FOR UPDATE`;

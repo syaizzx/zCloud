@@ -1,6 +1,6 @@
 'use client';
 
-import { type FormEvent, type ReactNode } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { StatusBadge } from './status-badge';
 
 type Source = 'panel' | 'vps' | null;
@@ -75,6 +75,10 @@ function IntegrationEditor({ id, label, enabled, source, children, serialize, pr
 }
 
 export function SmtpEditor({ value, prepare }: { value: SmtpStatus; prepare: (change: IntegrationChange) => void }) {
+  const [host, setHost] = useState(value.host);
+  const changed = host.trim().toLowerCase() !== value.host.toLowerCase();
+  const reuse = value.hasCredentials && !changed;
+  const wrongHost = host.trim().toLowerCase() === 'smtp.google.com';
   return <IntegrationEditor id="smtp" label="SMTP" source={value.source} enabled={value.enabled} prepare={prepare}
     serialize={data => {
       const [tls, port] = String(data.get('transport')).split(':');
@@ -84,8 +88,16 @@ export function SmtpEditor({ value, prepare }: { value: SmtpStatus; prepare: (ch
       };
     }}>
     <label className="grid gap-1 text-sm">Host SMTP
-      <input className={input} name="host" defaultValue={value.host} maxLength={253} placeholder="smtp.provider.com" required />
+      <input className={input} name="host" value={host} onChange={event => setHost(event.target.value)}
+        aria-invalid={wrongHost} aria-describedby="smtp-help"  maxLength={253} placeholder="smtp.provider.com" required />
     </label>
+    <div id="smtp-help" className="zc-muted text-xs leading-relaxed">
+      {wrongHost && <p role="alert" className="font-semibold">Ganti smtp.google.com menjadi smtp.gmail.com.</p>}
+      Gmail memakai <strong>smtp.gmail.com</strong> dengan STARTTLS 587 atau TLS 465.
+      Masukkan alamat Gmail lengkap sebagai username dan pengirim. Aktifkan Verifikasi 2 Langkah lalu buat{' '}
+      <a className="zc-accent underline" href="https://myaccount.google.com/apppasswords" target="_blank" rel="noreferrer">Sandi Aplikasi Google</a> (16 karakter).
+      {changed && value.hasCredentials && <p>Host berubah. Isi kembali username dan sandi SMTP.</p>}
+    </div>
     <label className="grid gap-1 text-sm">Enkripsi dan port
       <select className={input} name="transport" defaultValue={`${value.tls}:${value.port}`}>
         <option value="starttls:587">STARTTLS · 587</option>
@@ -98,11 +110,11 @@ export function SmtpEditor({ value, prepare }: { value: SmtpStatus; prepare: (ch
     </label>
     <label className="grid gap-1 text-sm">Username SMTP
       <input className={input} name="username" autoComplete="off" maxLength={512}
-        placeholder={value.hasCredentials ? 'Kosongkan untuk memakai username tersimpan' : undefined} required={!value.hasCredentials} />
+        placeholder={reuse ? 'Kosongkan untuk memakai username tersimpan' : undefined} required={!reuse} />
     </label>
     <label className="grid gap-1 text-sm">Kata sandi SMTP
       <input className={input} name="smtpSecret" type="password" autoComplete="new-password" maxLength={1024}
-        placeholder={value.hasCredentials ? 'Kosongkan untuk memakai kata sandi tersimpan' : undefined} required={!value.hasCredentials} />
+        placeholder={reuse ? 'Kosongkan untuk memakai kata sandi tersimpan' : undefined} required={!reuse} />
     </label>
   </IntegrationEditor>;
 }

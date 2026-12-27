@@ -1,5 +1,6 @@
 'use client';
 
+import { PasswordFields, passwordProblem } from './password-fields';
 import { useEffect, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { toDataURL } from 'qrcode';
@@ -55,9 +56,12 @@ export function AccountSecurity({ activation = false }: { activation?: boolean }
   async function submit(event: FormEvent<HTMLFormElement>, action: 'password' | 'totp-prepare' | 'totp-confirm') {
     event.preventDefault();
     const fields = Object.fromEntries(new FormData(event.currentTarget));
-    if (action === 'password' && fields.newPassword !== fields.confirmation) {
-      setError('Kedua kata sandi baru harus sama.');
-      return;
+    if (action === 'password') {
+      const issue = passwordProblem(String(fields.newPassword), String(fields.confirmation), security?.user.role === 'ADMIN' ? 12 : 8);
+      if (issue) {
+        setError(issue);
+        return;
+      }
     }
     setBusy(true);
     setError('');
@@ -93,8 +97,7 @@ export function AccountSecurity({ activation = false }: { activation?: boolean }
         {!setupRequired && <form onSubmit={event => void submit(event, 'password')} className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5">
           <h2 className="font-semibold">Ganti kata sandi</h2>
           <label className="grid gap-1 text-sm">Kata sandi saat ini<input className={inputClass} name="currentPassword" type="password" autoComplete="current-password" required /></label>
-          <label className="grid gap-1 text-sm">Kata sandi baru<input className={inputClass} name="newPassword" type="password" autoComplete="new-password" minLength={12} maxLength={128} required /></label>
-          <label className="grid gap-1 text-sm">Ulangi kata sandi baru<input className={inputClass} name="confirmation" type="password" autoComplete="new-password" minLength={12} maxLength={128} required /></label>
+          <PasswordFields name="newPassword" label="Kata sandi baru" min={security.user.role === 'ADMIN' ? 12 : 8} />
           {security.twoFactor && <label className="grid gap-1 text-sm">Kode authenticator<input className={inputClass} name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required /></label>}
           <button className={buttonClass} disabled={busy}>Simpan kata sandi</button>
         </form>}

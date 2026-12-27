@@ -1,3 +1,4 @@
+import { passwordError } from './password-policy.js';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { prisma } from '@zcloud/database';
 import { checkRateLimit, hashPassword, hashSessionToken, isSameOrigin, secureSession, SESSION_COOKIE_NAME, verifyPassword } from './auth.js';
@@ -39,9 +40,9 @@ export function registerAccountSecurity(app: FastifyInstance, getSession: Accoun
     let changes;
     if (action === 'password') {
       if (user.role === 'ADMIN' && !user.totpSecret) return reply.code(403).send({ error: 'Aktifkan 2FA terlebih dahulu.' });
-      if (typeof newPassword !== 'string' || newPassword.length < 12 || newPassword.length > 128) {
-        return reply.code(400).send({ error: 'Gunakan kata sandi baru dengan 12–128 karakter.' });
-      }
+      if (typeof newPassword !== 'string') return reply.code(400).send({ error: 'Isi kata sandi baru.' });
+      const error = passwordError(newPassword, user.role === 'ADMIN');
+      if (error) return reply.code(400).send({ error });
       changes = { passwordHash: await hashPassword(newPassword) };
     } else {
       if (user.role !== 'ADMIN' || user.totpSecret || !totpEnabled ||

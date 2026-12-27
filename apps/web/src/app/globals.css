@@ -39,13 +39,12 @@
   --zc-muted: #485870;
   --zc-blue: #1d55dd;
   --zc-line: #dce5f1;
-  --zc-card: #ffffffd9;
+  --zc-card: #fff;
   --zc-paper: #f4f6fb;
   --zc-soft: #eaf0fc;
   min-height: 100dvh;
   color: var(--zc-ink);
-  background: radial-gradient(ellipse at 76% 0%, #d3e1ffb0, transparent 52rem),
-    radial-gradient(ellipse at 0% 42%, #e8e4ffb0, transparent 38rem), var(--zc-paper);
+  background: var(--zc-paper);
   font-family: var(--font-jakarta);
 }
 [data-theme="dark"] .zc-surface {
@@ -57,8 +56,7 @@
   --zc-card: #111b2c;
   --zc-paper: #080d18;
   --zc-soft: #172741;
-  background: radial-gradient(ellipse at 76% 0%, #1a304d, transparent 52rem),
-    radial-gradient(ellipse at 0% 42%, #1e2146, transparent 38rem), var(--zc-paper);
+  background: var(--zc-paper);
 }
 [data-theme="dark"] .zc-surface :is(.bg-white, .bg-slate-50\/60, .hover\:bg-slate-50:hover) { background-color: var(--zc-card); }
 [data-theme="dark"] .zc-surface :is(.border-slate-200, .border-slate-100, .border-slate-300) { border-color: var(--zc-line); }
@@ -75,9 +73,9 @@
 .zc-card {
   min-width: 0;
   border: 1px solid var(--zc-line);
-  border-radius: 1.45rem;
+  border-radius: 1rem;
   background: var(--zc-card);
-  box-shadow: 0 16px 38px -28px #12234a82;
+  box-shadow: 0 1px 2px #12234a08;
 }
 .zc-muted { color: var(--zc-muted); }
 .zc-accent { color: var(--zc-blue); }
@@ -123,9 +121,7 @@
 .zc-title { font-size: clamp(1.7rem, 4vw, 2.3rem); font-weight: 800; letter-spacing: -.043em; line-height: 1.13; }
 .zc-intro {
   padding: clamp(1.25rem, 4vw, 2.15rem);
-  background: radial-gradient(ellipse at 100% 0%, #b9d1ff75, transparent 55%), var(--zc-card);
 }
-[data-theme="dark"] .zc-intro { background: radial-gradient(ellipse at 100% 0%, #22437d, transparent 70%), var(--zc-card); }
 @media (min-width: 640px) { .zc-main { padding: 2.25rem 2rem 3rem; } }
 @media (min-width: 1024px) {
   .zc-shell:not(.zc-shell-compact) { grid-template-columns: 15.5rem minmax(0, 1fr); grid-template-rows: 1fr; }
@@ -148,24 +144,31 @@
 }
 
 .zc-auth {
-  --zc-ink: #fff; --zc-paper: #1d4ed8;
-  display: grid; min-height: 100dvh; grid-template-rows: auto 1fr; background: white; color: #0b1220;
-  font-family: var(--font-jakarta);
+  --zc-ink: #0b1220; --zc-line: #cbd5e1; --zc-card: #fff; --zc-soft: #f1f5f9;
+  display: grid; grid-template-rows: auto 1fr; min-height: 100dvh;
+  background: white; color: #0b1220; font-family: var(--font-jakarta);
 }
+.zc-auth-form .zc-btn { border-radius: .75rem; }
 .zc-auth-wave {
-  display: flex; flex-direction: column; justify-content: space-between; gap: 2.2rem;
-  color: #fff; min-width: 0; padding: 1.4rem 1.45rem 2rem;
-  background: radial-gradient(ellipse at 18% 88%, #938affd0, transparent 50%),
-    radial-gradient(ellipse at 84% 12%, #38b5f0b0, transparent 54%),
-    repeating-radial-gradient(ellipse at 113% 106%, #ffffff25 0 1px, transparent 2px 17px),
-    linear-gradient(132deg,#1822a1,#2c59ed 62%,#12368b);
+  --zc-ink: #fff; --zc-paper: #1948c8;
+  display: flex; align-items: center; justify-content: space-between;
+  color: white; padding: 1rem clamp(1rem, 5vw, 4rem); background: #10285a;
 }
-.zc-auth-form { align-self: start; min-width: 0; padding: 1.6rem 1.45rem 2rem; }
-@media (min-width: 1024px) {
-  .zc-auth { grid-template-columns: .98fr 1fr; grid-template-rows: 1fr; }
-  .zc-auth-wave { justify-content: center; position: relative; padding: 4.5rem clamp(2rem, 7vw, 8rem); }
-  .zc-auth-wave > .zc-brand { position: absolute; inset: 2rem auto auto clamp(2rem, 7vw, 8rem); }
-  .zc-auth-form { align-self: center; padding: 2rem clamp(2rem, 5vw, 5rem); }
+.zc-auth-form {
+  min-width: 0; width: 100%; max-width: 31rem; justify-self: center;
+  align-self: start; padding: 2rem clamp(1rem, 5vw, 1.5rem);
+}
+.zc-auth input, .zc-surface input, .zc-surface select { min-width: 0; font-size: 1rem; }
+.zc-pass-error, .zc-auth [role="alert"] { color: #ad253f; }
+.zc-pass-ok { color: #047452; }
+[data-theme="dark"] .zc-surface .zc-pass-error { color: #fda4af; }
+[data-theme="dark"] .zc-surface .zc-pass-ok { color: #6ee7b7; }
+@media (min-width: 640px) {
+  .zc-auth { background: #f5f7fb; }
+  .zc-auth-form {
+    margin-block: 2rem; align-self: center; padding: 2rem;
+    border: 1px solid #dce5f1; background: white; border-radius: 1rem;
+  }
 }
 
 .zc-btn[aria-pressed="true"] { background: var(--zc-soft); color: var(--zc-blue); border-color: #7297ed; }
