@@ -19,11 +19,16 @@ export async function requestTrial(tx: Prisma.TransactionClient, userId: string,
   return subscription;
 }
 
-// Bill the destination plan for all remaining days, including prepaid renewals.
-export function upgradeQuote(plan: { priceIDR: number; durationDays: number }, expiresAt: Date, now: Date) {
+type Tariff = { priceIDR: number; durationDays: number };
+
+export function upgradeQuote(current: Tariff, target: Tariff, expiresAt: Date, now: Date) {
   const days = Math.ceil((expiresAt.getTime() - now.getTime()) / day);
-  if (days <= 0 || plan.durationDays <= 0) return null;
-  const amountIDR = Math.round(plan.priceIDR * days / plan.durationDays);
+  if (days <= 0 || current.durationDays <= 0 || target.durationDays <= 0) return null;
+
+  // Round each plan's remaining value consistently so intermediate upgrades
+  // cancel exactly and a prepaid month always contributes the full difference.
+  const remainingValue = (plan: Tariff) => Math.round(plan.priceIDR * days / plan.durationDays);
+  const amountIDR = remainingValue(target) - remainingValue(current);
   if (!Number.isSafeInteger(amountIDR) || amountIDR < 1 || amountIDR > 2_147_483_647) return null;
   return { days, amountIDR };
 }

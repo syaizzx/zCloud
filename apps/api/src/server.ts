@@ -305,7 +305,7 @@ app.get('/api/billing/overview', async (request, reply) => {
       where: { userId: session.user.id },
       orderBy: { createdAt: 'desc' },
       include: {
-        plan: { select: { slug: true, name: true, cpuMilli: true, memoryMiB: true, storageMiB: true, priceIDR: true, isTrial: true, isActive: true } },
+        plan: { select: { slug: true, name: true, cpuMilli: true, memoryMiB: true, storageMiB: true, durationDays: true, priceIDR: true, isTrial: true, isActive: true } },
         managedInstance: { select: { id: true, name: true, purgedAt: true } },
       },
     }),
@@ -333,7 +333,7 @@ app.get('/api/billing/overview', async (request, reply) => {
       upgradeQuotes: sub.status === 'ACTIVE' && sub.expiresAt && sub.expiresAt > now
         ? Object.fromEntries(targets.filter(target => target.priceIDR > sub.plan.priceIDR &&
           target.cpuMilli >= sub.plan.cpuMilli && target.memoryMiB >= sub.plan.memoryMiB &&
-          target.storageMiB >= sub.plan.storageMiB).map(target => [target.slug, upgradeQuote(target, sub.expiresAt!, now)]))
+          target.storageMiB >= sub.plan.storageMiB).map(target => [target.slug, upgradeQuote(sub.plan, target, sub.expiresAt!, now)]))
         : {},
     })),
     checkoutEnabled: await checkoutEnabled(),
@@ -430,7 +430,7 @@ app.post<{ Body: { plan?: string; subscriptionId?: string; upgrade?: boolean; qu
       if (!free) return 'offline';
       if (!fits(free, plan, credit)) return 'full';
       const now = new Date();
-      const quote = upgradeEnd && upgradeQuote(plan, upgradeEnd, now);
+      const quote = upgradeEnd && credit && upgradeQuote(credit, plan, upgradeEnd, now);
       if (upgrade && (!quote || (request.body?.quotedAmountIDR !== undefined &&
           request.body.quotedAmountIDR !== quote.amountIDR))) return 'changed';
       const amountIDR = quote?.amountIDR ?? plan.priceIDR;

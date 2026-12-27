@@ -152,7 +152,7 @@ export default function BillingPage() {
       {renewable.length > 0 && (
         <section id="perpanjangan" className="mb-6 zc-card p-4 sm:p-5">
           <h2 className="font-semibold">Perpanjang atau upgrade</h2>
-          <p className="zc-muted mt-1 text-sm">Upgrade berlaku setelah pembayaran diproses. Biaya mengikuti tarif paket tujuan untuk sisa hari. Tanggal berakhir tetap sama. Data dan sesi WhatsApp tetap di bot ini.</p>
+          <p className="zc-muted mt-1 text-sm">Upgrade berlaku setelah pembayaran diproses. Anda membayar selisih tarif untuk seluruh sisa hari, termasuk perpanjangan. Tanggal berakhir tetap sama. Data dan sesi WhatsApp tetap di bot ini.</p>
           <ul className="mt-2 divide-y divide-slate-100">
             {renewable.map(sub => (
               <li key={sub.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
