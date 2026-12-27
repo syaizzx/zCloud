@@ -73,7 +73,7 @@ const server = createServer(async (request, response) => {
     send(200, JSON.parse(stdout));
   } catch (error) {
     const code = error?.stderr?.includes('tidak ditemukan') ? 'missing_instance' : 'engine_unavailable';
-    if (['provision', 'resume', 'upgrade'].includes(input.action) && error?.stderr?.includes('Kapasitas CPU/RAM node tidak cukup')) {
+    if (['provision', 'resume', 'upgrade'].includes(input.action) && /Kapasitas (CPU\/RAM|disk) node tidak cukup/.test(error?.stderr)) {
       return send(409, { error: 'capacity' });
     }
     if (['provision', 'upgrade'].includes(input.action) && /Batas CPU\/RAM paket node berbeda|Paket [a-z0-9-]+ tidak ditemukan/.test(error?.stderr ?? '')) {

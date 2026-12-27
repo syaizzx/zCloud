@@ -12,6 +12,7 @@ type EngineInstance = {
 };
 type Resources = { cpu_milli: number; memory_mib: number };
 type NodeCapacity = {
+  disk?: { budget: number; allocated: number; legacy: number };
   node: (Resources & { name: string }) | null;
   physical?: Resources;
   allocated: Resources & { instances: number };
@@ -178,7 +179,7 @@ export function registerManagedInstances(app: FastifyInstance, getSession: Sessi
     return {
       agentOnline: instances !== null || capacity !== null,
       node: capacity?.node ? {
-        name: capacity.node.name,
+        name: capacity.node.name, disk: capacity.disk,
         cpuMilli: capacity.node.cpu_milli, memoryMiB: capacity.node.memory_mib,
         host: capacity.physical ? { cpuMilli: capacity.physical.cpu_milli, memoryMiB: capacity.physical.memory_mib } : null,
         allocatedCpuMilli: capacity.allocated.cpu_milli, allocatedMemoryMiB: capacity.allocated.memory_mib,

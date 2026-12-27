@@ -134,6 +134,7 @@ app.get('/api/plans', async () => {
         durationDays: true,
         cpuMilli: true,
         memoryMiB: true,
+        storageMiB: true,
         maxSessions: true,
         isTrial: true,
         isFeatured: true,
@@ -344,7 +345,7 @@ app.get('/api/billing/overview', async (request, reply) => {
 app.get('/api/billing/availability', async (request, reply) => {
   const session = await getSession(request);
   if (!session) return reply.code(401).send({ error: 'Belum masuk.' });
-  const plans = await prisma.plan.findMany({ where: { isActive: true }, select: { slug: true, cpuMilli: true, memoryMiB: true } });
+  const plans = await prisma.plan.findMany({ where: { isActive: true }, select: { slug: true, cpuMilli: true, memoryMiB: true, storageMiB: true } });
   const free = await freeCapacity(prisma).catch(() => null);
   return { free, available: Object.fromEntries(plans.map(plan => [plan.slug, free ? fits(free, plan) : null])) };
 });
@@ -415,7 +416,7 @@ app.post<{ Body: { plan?: string; subscriptionId?: string; upgrade?: boolean; qu
             (sub.status !== 'ACTIVE' && sub.status !== 'EXPIRED') ||
             !sub.managedInstance || sub.managedInstance.ownerId !== session.user.id || sub.managedInstance.purgedAt) return null;
         if (upgrade) upgradeEnd = sub.expiresAt;
-        if (sub.status === 'ACTIVE') credit = sub.plan;
+        credit = sub.status === 'ACTIVE' ? sub.plan : { ...sub.plan, cpuMilli: 0, memoryMiB: 0 };
         const pending = await tx.invoice.findFirst({
           where: {
             order: { subscriptionId: renewalId, type: { in: ['UPGRADE', 'RENEWAL'] }, status: { in: ['PENDING', 'PAID'] } },
@@ -504,7 +505,9 @@ app.get('/api/operator/overview', async (request, reply) => {
     prisma.invoice.count({ where: { status: 'PENDING', dueAt: { gt: new Date() } } }),
     prisma.refund.findMany({
       where: { status: 'PENDING' }, orderBy: { createdAt: 'asc' }, take: 20,
-      select: { id: true, amountIDR: true, payment: { select: { invoice: { select: { number: true } } } } },
+      select: { id: true, amountIDR: true, reason: true, payment: { select: {
+        provider: true, invoice: { select: { number: true, user: { select: { email: true } } } },
+      } } },
     }),
   ]);
   return { user: session.user, customers, activePlans, pendingTrials, pendingInvoices, refunds };

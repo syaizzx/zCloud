@@ -1,3 +1,4 @@
+import { billingActions, billingReview } from './billing-review.js';
 import { accountMail } from './mail-template.js';
 import { smtpError } from './smtp-error.js';
 import { prisma } from '@zcloud/database';
@@ -10,13 +11,14 @@ import { consumeTotp, OPERATOR_SESSION_MS } from './totp.js';
 
 type OperatorLookup = (request: FastifyRequest) => Promise<{ id: string; user: { id: string; role: string } } | null>;
 type Change = {
+  reviewId?: string; reference?: string;
   registrationEnabled?: boolean; customerId?: string; password?: string; code?: string;
   integrationId?: string; mode?: string; settings?: unknown;
 };
 type IntegrationStatus = Awaited<ReturnType<typeof readIntegrationStatus>>;
 const policyId = 1;
 const pageSize = 20;
-const actions = ['registration', 'revoke-sessions', 'resend-verification', 'send-password-reset', 'integration', 'smtp-test'];
+const actions = [...billingActions, 'registration', 'revoke-sessions', 'resend-verification', 'send-password-reset', 'integration', 'smtp-test'];
 
 export function readAuthPolicy() {
   return prisma.authPolicy.findUniqueOrThrow({ where: { id: policyId } });
@@ -52,10 +54,11 @@ export function registerOperatorAuth(app: FastifyInstance, getSession: OperatorL
     if (session?.user.role !== 'ADMIN') return reply.code(session ? 403 : 401).send({ error: 'Akses operator diperlukan.' });
     const { action } = request.params;
     if (!actions.includes(action)) return reply.code(404).send();
-    const { registrationEnabled, customerId, password, code, integrationId, mode, settings } = request.body ?? {};
+    const { reviewId, reference, registrationEnabled, customerId, password, code, integrationId, mode, settings } = request.body ?? {};
     if (typeof password !== 'string' || !password || password.length > 128 ||
         typeof code !== 'string' || !/^\d{6}$/.test(code) ||
-        (action === 'registration' ? typeof registrationEnabled !== 'boolean'
+        (billingActions.includes(action) ? typeof reviewId !== 'string' || !/^[a-z0-9]{1,64}$/.test(reviewId)
+          : action === 'registration' ? typeof registrationEnabled !== 'boolean'
           : action !== 'integration' && action !== 'smtp-test' &&
             (typeof customerId !== 'string' || !customerId || customerId.length > 64))) {
       return reply.code(400).send({ error: 'Lengkapi data, kata sandi, dan kode authenticator.' });
@@ -67,7 +70,7 @@ export function registerOperatorAuth(app: FastifyInstance, getSession: OperatorL
     if (!actor || !(await verifyPassword(password, actor.passwordHash))) {
       return reply.code(403).send({ error: 'Verifikasi operator tidak valid.' });
     }
-    const result = await prisma.$transaction(async tx => {
+    const result: { status: number; error?: string; email?: string; resetLink?: string; smtpTest?: boolean } = await prisma.$transaction(async tx => {
       const now = new Date();
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${session.user.id} FOR UPDATE`;
       const latest = await tx.user.findUnique({ where: { id: session.user.id } });
@@ -79,6 +82,7 @@ export function registerOperatorAuth(app: FastifyInstance, getSession: OperatorL
           latest.passwordHash !== actor.passwordHash || !latest.totpSecret ||
           !(await consumeTotp(tx, latest, code))) return { status: 403 };
 
+      if (billingActions.includes(action)) return billingReview(tx, latest.id, action, reviewId!, reference);
       if (action === 'registration') {
         await tx.authPolicy.update({ where: { id: policyId }, data: { registrationEnabled } });
         await tx.auditLog.create({ data: {

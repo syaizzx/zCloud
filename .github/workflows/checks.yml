@@ -39,3 +39,32 @@ jobs:
           bash -n install.sh
           bash -n backup.sh
       - run: POSTGRES_PASSWORD=fixture docker compose -f compose.yml -f compose.https.yml config --quiet
+
+  quota:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check XFS limits on a disposable runner
+        run: |
+          set -euo pipefail
+          root=$(sudo bash infra/setup-storage.sh "$RUNNER_TEMP/zcloud")
+          test "$(sudo bash infra/setup-storage.sh "$RUNNER_TEMP/zcloud" "$root")" = "$root"
+          docker build -f engine/Dockerfile.quota -t zcloud-quota:local engine
+          volume=zc-0123456789abcdef0123456789abcdef-test-session
+          quota_action() {
+            docker run --rm --network none --cap-drop ALL --cap-add SYS_ADMIN --cap-add CHOWN \
+              --cap-add DAC_OVERRIDE --cap-add FOWNER --security-opt no-new-privileges \
+              --mount "type=bind,source=$root,target=/storage" zcloud-quota:local "$1" "$volume" 17 "$2"
+          }
+          quota_action create 8
+          quota_action verify 8
+          write_file() {
+            docker run --rm --user 1000:1000 --network none --mount "type=bind,source=$root/$volume,target=/data" \
+              --entrypoint dd zcloud-quota:local if=/dev/zero of=/data/test bs=1M count=12 conv=fsync
+          }
+          if write_file 2>failure.log; then exit 1; fi
+          grep -i 'Disk quota exceeded' failure.log
+          quota_action resize 16
+          write_file
+          quota_action delete 16
+          sudo test ! -e "$root/$volume"

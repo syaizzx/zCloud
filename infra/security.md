@@ -56,7 +56,9 @@ Konfigurasi disimpan terenkripsi. Nilai dari VPS tetap tersedia melalui **Gunaka
 
 Installer memasang pembatasan pada bridge bot zCloud. Bot tetap bisa menggunakan internet lewat IPv4, sementara akses menuju VPS, jaringan privat, dan alamat metadata diblokir. IPv6 dari bridge bot diblokir. Konfigurasi ini membutuhkan backend firewall Docker yang menyediakan chain `DOCKER-USER` pada iptables. Pada host systemd, aturan diterapkan kembali saat Docker mulai.
 
-Untuk menegakkan `storageMiB` pada **volume baru**, siapkan satu filesystem XFS khusus zCloud dengan mount option `prjquota`. Isi `ZCLOUD_XFS_STORAGE_DIR` dengan path mount tersebut lalu jalankan ulang installer. Installer memeriksa dukungan project quota; provisioning volume terkuota gagal jika limit tidak dapat diterapkan. Volume yang sudah terlanjur dibuat pada storage biasa perlu dimigrasikan terpisah dengan backup yang sudah diuji. Pastikan ruang total filesystem juga dipantau karena kuota tiap volume dapat melebihi ruang yang tersedia jika dijumlahkan.
+Installer Ubuntu membuat filesystem XFS khusus untuk **volume baru** di dalam file `/var/lib/zcloud-storage/<id>/pool.xfs`. Saat pertama kali dijalankan, installer mengalokasikan sepertiga ruang kosong, maksimal 16 GiB. Sisakan minimal 3840 MiB dan ruang untuk build Docker. Mount dikelola systemd dengan loop device dan project quota. Jika VPS tidak mendukung loop device, sediakan mount XFS khusus dengan `prjquota` dan isi `ZCLOUD_XFS_STORAGE_DIR` sebelum instalasi. Jangan mengubah lokasi setelah volume dibuat.
+
+Anggaran paket adalah 90% dari ukuran filesystem. Volume yang diarsipkan tetap memakai alokasi disk. Batas per volume mengikuti `storageMiB`. Pantau ruang aktual dan simpan backup terpisah. Volume Docker lama tetap di lokasi semula tanpa kuota sampai dimigrasikan dengan backup yang teruji. Panel admin menampilkan jumlahnya.
 
 ## Kode bot
 

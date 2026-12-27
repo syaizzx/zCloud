@@ -9,7 +9,7 @@ export type BillingOverview = {
     status: string;
     expiresAt?: string | null;
     upgradeQuotes?: Record<string, { days: number; amountIDR: number } | null>;
-    plan: { slug: string; name: string; cpuMilli: number; memoryMiB: number; priceIDR: number; isTrial: boolean; isActive: boolean };
+    plan: { slug: string; name: string; cpuMilli: number; memoryMiB: number; storageMiB: number; priceIDR: number; isTrial: boolean; isActive: boolean };
     managedInstance?: { id: string; name: string; purgedAt: string | null } | null;
   }[];
   invoices: {
@@ -20,6 +20,7 @@ export type BillingOverview = {
     dueAt: string;
     activeUntil?: string | null;
     paidAt?: string | null;
+    refundedAt?: string | null;
     provisioningIssue?: string | null;
     subscription?: { managedInstance: { id: string; purgedAt: string | null } | null } | null;
     order?: { status: string; type?: string; purchasedDurationDays?: number | null; plan?: { name: string } };
@@ -34,6 +35,7 @@ const provisioningLabels: Record<string, string> = {
 };
 
 export function provisioningLabel(issue?: string | null) {
+  if (issue?.startsWith('review:')) return 'Aktivasi tertunda. Operator perlu memeriksa layanan Anda.';
   return (issue && provisioningLabels[issue]) || 'Menyiapkan bot';
 }
 

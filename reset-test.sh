@@ -71,6 +71,17 @@ for kind in container volume network; do
   [[ -z "$remaining" ]] || fail "Masih ada $kind milik node. Periksa sumbernya sebelum melanjutkan."
 done
 
+storage=$(sed -n 's/^ZCLOUD_XFS_STORAGE_DIR=//p' "$deploy/.env")
+if [[ -n "$storage" ]]; then
+  [[ "$(findmnt -nro FSTYPE -M "$storage")" == xfs ]] || fail 'Mount XFS tidak aktif.'
+  marker="$storage/.zcloud-node-scope"
+  if [[ -f "$marker" ]]; then
+    [[ ! -L "$marker" && "$(cat "$marker")" == "$scope" ]] || fail 'Pemilik mount berbeda.'
+    if compgen -G "$storage/zc-*" >/dev/null; then fail 'Masih ada data instance pada mount.'; fi
+    rm -- "$marker"
+  fi
+fi
+
 printf 'Menghapus database web dan konfigurasi deployment uji…\n'
 "${compose[@]}" down --volumes
 rm -f -- "$state_dir/node.sqlite" "$state_dir/node.sqlite-wal" "$state_dir/node.sqlite-shm"

@@ -1,9 +1,10 @@
 import type { Prisma } from '@zcloud/database';
 import { agent } from './instances.js';
 
-type Resources = { cpuMilli: number; memoryMiB: number };
+type Resources = { cpuMilli: number; memoryMiB: number; storageMiB?: number };
 export function fits(free: Resources, target: Resources, current?: Resources) {
-  return free.cpuMilli >= Math.max(0, target.cpuMilli - (current?.cpuMilli ?? 0)) &&
+  return (free.storageMiB === undefined || free.storageMiB >= Math.max(0, (target.storageMiB ?? 1024) - (current?.storageMiB ?? 0))) &&
+    free.cpuMilli >= Math.max(0, target.cpuMilli - (current?.cpuMilli ?? 0)) &&
     free.memoryMiB >= Math.max(0, target.memoryMiB - (current?.memoryMiB ?? 0));
 }
 
@@ -25,13 +26,15 @@ export async function freeCapacity(tx: Prisma.TransactionClient, exceptInvoice?:
       subscription: { select: { status: true, plan: true } },
     } } },
   });
-  const { available } = await agent<{ available: { cpu_milli: number; memory_mib: number } }>('capacity');
+  const { available } = await agent<{ available: { cpu_milli: number; memory_mib: number; storage_mib?: number } }>('capacity');
   let cpuMilli = available.cpu_milli;
   let memoryMiB = available.memory_mib;
+  let storageMiB = available.storage_mib;
   for (const { order } of holds) {
     const current = order.subscription?.status === 'ACTIVE' ? order.subscription.plan : null;
+    if (storageMiB !== undefined) storageMiB -= Math.max(0, order.plan.storageMiB - (order.subscription?.plan.storageMiB ?? 0));
     cpuMilli -= Math.max(0, (order.purchasedCpuMilli ?? order.plan.cpuMilli) - (current?.cpuMilli ?? 0));
     memoryMiB -= Math.max(0, (order.purchasedMemoryMiB ?? order.plan.memoryMiB) - (current?.memoryMiB ?? 0));
   }
-  return { cpuMilli, memoryMiB };
+  return { cpuMilli, memoryMiB, storageMiB };
 }

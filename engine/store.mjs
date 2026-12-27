@@ -116,6 +116,23 @@ export function getInstance(db, id, expectedIdentity) {
   return row;
 }
 
+// Parked instances retain their files until permanent removal.
+export function storageCapacity(db) {
+  if (!process.env.ZCLOUD_XFS_STORAGE_DIR) return;
+  const budget = Number(process.env.ZCLOUD_STORAGE_BUDGET_MIB);
+  if (!Number.isSafeInteger(budget) || budget < 1) throw new Error('Anggaran disk belum valid. Jalankan installer.');
+  const { allocated, legacy } = db.prepare(`
+    SELECT coalesce(sum(storage_mib) FILTER (WHERE storage_project IS NOT NULL), 0) AS allocated,
+           count(*) FILTER (WHERE storage_project IS NULL) AS legacy FROM instances
+  `).get();
+  return { budget, allocated, available: Math.max(0, budget - allocated), legacy };
+}
+
+function requireStorage(db, amount) {
+  const disk = storageCapacity(db);
+  if (!disk || amount > disk.available) throw new Error('Kapasitas disk node tidak cukup untuk paket ini.');
+}
+
 function requireCapacity(db, node, cpu, memory) {
   const used = allocation(db);
   if (used.cpu_milli + cpu > node.cpu_milli || used.memory_mib + memory > node.memory_mib) {
@@ -149,6 +166,7 @@ export function reserve(db, id, planId, runtime, expected) {
       .run(id, planId, plan.cpu_milli, plan.memory_mib, runtime, expected?.identity ?? randomUUID().replaceAll('-', ''));
     const storageMiB = expected?.storage ?? 1024;
     if (process.env.ZCLOUD_XFS_STORAGE_DIR) {
+      requireStorage(db, storageMiB);
       const project = db.prepare('INSERT INTO storage_projects (instance_id) VALUES (?)').run(id).lastInsertRowid;
       db.prepare('UPDATE instances SET storage_project = ?, storage_mib = ? WHERE id = ?').run(project, storageMiB, id);
     } else {
@@ -183,6 +201,7 @@ export function upgradePlan(db, id, planId, expected) {
       throw new Error('Batas CPU/RAM paket node berbeda dari pesanan.');
     }
     if (row.desired === 'deleting') throw new Error('Instance sedang dihapus.');
+    if (row.storage_project) requireStorage(db, expected.storage - row.storage_mib);
     requireCapacity(db, getNode(db), expected.cpu - (row.parked ? 0 : row.cpu_milli),
       expected.memory - (row.parked ? 0 : row.memory_mib));
     db.prepare('UPDATE instances SET plan_id=?, cpu_milli=?, memory_mib=?, storage_mib=?, parked=0 WHERE id=?')

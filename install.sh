@@ -234,6 +234,7 @@ install -d -m 0750 -o root -g 1000 "$agent_dir"
 if [[ ! -d "$state_dir" ]]; then install -d -m 0700 "$state_dir"; fi
 
 config=$(mktemp "$install_dir/.env.XXXXXX")
+trap 'rm -f -- "$config"' EXIT
 if [[ -f "$env_file" ]]; then
   sed '/^ZCLOUD_\(SITE\|BIND\|HTTP_PORT\|AUTH_ORIGIN\|AGENT_DIR\|STATE_DIR\|DOCKER_SOCKET\)=/d' "$env_file" > "$config"
 fi
@@ -251,9 +252,17 @@ if [[ -n "$midtrans_file" ]]; then
   printf 'ZCLOUD_MIDTRANS_SERVER_KEY=%s\nZCLOUD_MIDTRANS_PRODUCTION=%s\n' "$midtrans_key" "$midtrans_production" >> "$config"
   unset midtrans_key
 fi
+configured=$(sed -n 's/^ZCLOUD_XFS_STORAGE_DIR=//p' "$config")
+storage_dir=$(bash "$source_dir/infra/setup-storage.sh" "$install_dir" "$configured")
+budget=$(df -Pm "$storage_dir" | awk 'END {print int($2*0.9)}')
+[[ "$budget" =~ ^[1-9][0-9]*$ ]] || fail 'Kapasitas disk tidak terdeteksi.'
+sed -i '/^ZCLOUD_XFS_STORAGE_DIR=/d; /^ZCLOUD_STORAGE_BUDGET_MIB=/d' "$config"
+printf 'ZCLOUD_XFS_STORAGE_DIR=%s\nZCLOUD_STORAGE_BUDGET_MIB=%s\n' "$storage_dir" "$budget" >> "$config"
+unset ZCLOUD_XFS_STORAGE_DIR ZCLOUD_STORAGE_BUDGET_MIB
 touch "$install_dir/.zcloud-install"
 if [[ -n "$admin_email" ]]; then touch "$pending_admin"; fi
 mv -- "$config" "$env_file"
+trap - EXIT
 
 if [[ "$source_dir" != "$install_dir" ]]; then
   install -m 0644 "$source_dir"/{.dockerignore,compose.yml,compose.https.yml,package.json,pnpm-lock.yaml,pnpm-workspace.yaml,tsconfig.base.json} "$install_dir/"

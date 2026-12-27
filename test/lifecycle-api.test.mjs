@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -35,6 +35,7 @@ test('registration, operator security, upgrades, last-slot race, payment retries
   const socket = join(dir, 'agent.sock');
   const instances = new Map();
   let failure = 0;
+  let disk = 1024;
   const agent = createServer(async (request, response) => {
     let content = '';
     for await (const chunk of request) content += chunk;
@@ -46,7 +47,7 @@ test('registration, operator security, upgrades, last-slot race, payment retries
     if (action === 'list') return send([]);
     if (action === 'capacity') return send({
       node: { name: 'lokal', cpu_milli: 1500, memory_mib: 3072 },
-      available: { cpu_milli: 1000, memory_mib: 2560 },
+      available: { storage_mib: disk, cpu_milli: 1000, memory_mib: 2560 },
       physical: { engine_id: 'fixture-engine', cpu_milli: 2000, memory_mib: 4096 },
       allocated: { cpu_milli: 500, memory_mib: 512, instances: 1 },
     });
@@ -81,7 +82,7 @@ test('registration, operator security, upgrades, last-slot race, payment retries
   const origin = `http://127.0.0.1:${port}`;
   const publicOrigin = 'https://zcloud.example.test';
   const env = {
-    ...process.env, DATABASE_URL: url.href, ZCLOUD_AUTH_ORIGIN: publicOrigin, ZCLOUD_AGENT_SOCKET: socket,
+    ...process.env, ZCLOUD_TRUST_CADDY: 'true', ZC_TEST_MIDTRANS_STATUS: join(dir, 'midtrans-status'), DATABASE_URL: url.href, ZCLOUD_AUTH_ORIGIN: publicOrigin, ZCLOUD_AGENT_SOCKET: socket,
     ZCLOUD_SMTP_URL: '', ZCLOUD_MAIL_FROM: '',
     ZCLOUD_OAUTH_GOOGLE_CLIENT_ID: 'fixture-google', ZCLOUD_OAUTH_GOOGLE_CLIENT_SECRET: 'fixture',
     ZCLOUD_OAUTH_GITHUB_CLIENT_ID: 'fixture-github', ZCLOUD_OAUTH_GITHUB_CLIENT_SECRET: 'fixture',
@@ -102,8 +103,8 @@ test('registration, operator security, upgrades, last-slot race, payment retries
     api.stdout.on('data', chunk => { output = (output + chunk).slice(-4000); });
     api.stderr.on('data', chunk => { output = (output + chunk).slice(-4000); });
     await until(async () => (await fetch(origin + '/healthz').catch(() => null))?.ok, 15_000);
-    const post = (path, body, cookie) => fetch(origin + path, {
-      method: 'POST', headers: { origin: publicOrigin, 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
+    const post = (path, body, cookie, client = '192.0.2.1') => fetch(origin + path, {
+      method: 'POST', headers: { 'x-zcloud-client-ip': client, origin: publicOrigin, 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
       body: JSON.stringify(body),
     });
     const get = async (path, cookie) => {
@@ -350,6 +351,10 @@ test('registration, operator security, upgrades, last-slot race, payment retries
     assert.equal(purged.status, 409);
 
     // The fake node has exactly one Medium slot. Submit from two accounts at once.
+    disk = 0;
+    assert.equal((await get('/api/billing/availability', buyer)).available.starter, false);
+    assert.equal((await order({ plan: 'starter' }, stranger)).status, 409);
+    disk = 2048;
     const race = await Promise.all([buyer, stranger].map(cookie => order({ plan: 'medium' }, cookie)));
     assert.deepEqual(race.map(r => r.status).sort(), [201, 409]);
     const winner = await race.find(r => r.status === 201).json();
@@ -360,10 +365,32 @@ test('registration, operator security, upgrades, last-slot race, payment retries
     await until(async () => (await db.order.findUnique({ where: { id: winner.order.id } })).status === 'REFUND_PENDING');
     assert.equal(await db.refund.count({ where: { payment: { invoiceId: winner.invoice.id } } }), 1);
     assert.equal(instances.size, 0);
+    // Exercise step-up verification with a separate operator, avoiding real transfers.
+    const sourceOperator = await db.user.findUniqueOrThrow({ where: { id: adminUser.id } });
+    const operatorAction = async (action, reviewId, reference) => {
+      const reviewer = await db.user.create({ data: { email: randomUUID() + '@example.test', role: 'ADMIN',
+        name: 'Billing operator', totpSecret: sourceOperator.totpSecret, passwordHash: sourceOperator.passwordHash } });
+      if (Date.now() % 30000 > 27000) await delay(3100);
+      const login = await post('/api/auth/login', { email: reviewer.email, password, otp: codes.generate({ timestamp: Date.now() - 30000 }) }, undefined, '192.0.2.2');
+      const cookie = login.headers.get('set-cookie').split(';')[0];
+      return post('/api/operator/auth/' + action, { reviewId, password, reference, code: codes.generate() }, cookie);
+    };
+    const refund = await db.refund.findFirstOrThrow({ where: { payment: { invoiceId: winner.invoice.id } } });
+    assert.equal((await post('/api/operator/auth/complete-refund', { reviewId: refund.id }, buyer)).status, 403);
+    assert.equal((await post('/api/operator/auth/complete-refund', { reviewId: refund.id, password }, admin)).status, 400);
+    assert.equal((await operatorAction('complete-refund', refund.id, 'TEST-REF-001')).status, 200);
+    assert.equal((await operatorAction('complete-refund', refund.id, 'TEST-REF-002')).status, 400);
+    assert.equal((await db.invoice.findUniqueOrThrow({ where: { id: winner.invoice.id } })).status, 'REFUNDED');
+    assert.equal((await db.payment.findUniqueOrThrow({ where: { id: refund.paymentId } })).status, 'REFUNDED');
+    assert.equal(await db.auditLog.count({ where: { targetId: refund.id, action: 'billing.complete-refund' } }), 1);
     failure = 503;
     const retryId = await place();
     await until(async () => (await db.invoice.findUnique({ where: { id: retryId } })).provisioningIssue === 'runtime');
+    // Fast forward the stored counter instead of waiting for nine timer intervals.
+    await db.invoice.update({ where: { id: retryId }, data: { provisioningAttempts: 9 } });
+    await until(async () => (await db.invoice.findUnique({ where: { id: retryId } })).provisioningIssue === 'review:runtime');
     failure = 0;
+    assert.equal((await operatorAction('retry-invoice', retryId)).status, 200);
     await fulfilled(retryId);
     assert.equal(instances.size, 1);
 
@@ -379,12 +406,31 @@ test('registration, operator security, upgrades, last-slot race, payment retries
       const signature_key = createHash('sha512').update(order_id + '200' + gross_amount + 'fixture-midtrans-key').digest('hex');
       return post('/api/billing/webhooks/midtrans', { order_id, gross_amount, status_code: '200', signature_key });
     };
+    for (const status of ['expire', 'deny', 'cancel', 'failure']) {
+      const trial = await (await order({ plan: 'medium' })).json();
+      await writeFile(env.ZC_TEST_MIDTRANS_STATUS, status);
+      assert.equal((await notify(trial.invoice)).status, 200);
+      assert.equal((await notify(trial.invoice)).status, 200);
+      const payment = await db.payment.findFirstOrThrow({ where: { invoiceId: trial.invoice.id }, include: { invoice: { include: { order: true } } } });
+      assert.equal(payment.status, status === 'expire' ? 'EXPIRED' : 'FAILED');
+      assert.equal(payment.invoice.status, status === 'expire' ? 'EXPIRED' : 'CANCELLED');
+      assert.equal(payment.invoice.order.status, payment.invoice.status);
+      assert.equal(payment.invoice.order.reservedUntil, null);
+    }
+    await writeFile(env.ZC_TEST_MIDTRANS_STATUS, 'settlement');
     const firstSnap = await order({ plan: 'medium' });
     assert.equal(firstSnap.status, 201);
     const snap = await firstSnap.json();
     assert.ok(snap.checkoutUrl?.startsWith('https://app.sandbox.midtrans.com/'));
     assert.equal((await order({ plan: 'starter' }, stranger)).status, 409);
     await db.invoice.update({ where: { id: snap.invoice.id }, data: { dueAt: new Date(0) } });
+    await run(process.execPath, ['--input-type=module', '-e', `
+      import { prisma } from './packages/database/dist/index.js';
+      import { expireOverdue } from './apps/api/dist/lib/checkout.js';
+      await expireOverdue();
+      await prisma.$disconnect();
+    `], { env });
+    assert.equal((await db.payment.findFirstOrThrow({ where: { invoiceId: snap.invoice.id } })).status, 'EXPIRED');
     const nextSnap = await (await order({ plan: 'medium' }, stranger)).json();
     assert.ok(nextSnap.checkoutUrl);
     assert.equal((await notify(snap.invoice)).status, 200);

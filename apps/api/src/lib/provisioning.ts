@@ -8,6 +8,13 @@ import { day, extendExpiration, lockSubscription } from './subscriptions.js';
 
 const configuredRetention = process.env.ZCLOUD_EXPIRED_RETENTION_DAYS ?? '';
 const retentionDays = /^[1-9][0-9]{0,3}$/.test(configuredRetention) ? Number(configuredRetention) : 0;
+export const maxAttempts = 10;
+
+function failureData(attempts: number, issue: string) {
+  const next = attempts + 1;
+  return { provisioningAttempts: next, provisioningIssue: next >= maxAttempts ? 'review:' + issue : issue };
+}
+
 const agentTransaction = { timeout: 40_000 };
 
 export async function queueRefund(tx: Prisma.TransactionClient, orderId: string, invoiceId: string, reason: string) {
@@ -95,7 +102,7 @@ export function startProvisioning(app: FastifyInstance) {
 
   async function renewPaid() {
     const queue = await prisma.invoice.findMany({
-      where: { status: 'PAID', subscriptionId: null, order: { type: { in: ['RENEWAL', 'UPGRADE'] }, status: 'PAID' } },
+      where: { status: 'PAID', subscriptionId: null, provisioningAttempts: { lt: maxAttempts }, order: { type: { in: ['RENEWAL', 'UPGRADE'] }, status: 'PAID' } },
       include: { order: { include: { plan: true } } }, orderBy: { updatedAt: 'asc' }, take: 5,
     });
     for (const invoice of queue) {
@@ -159,8 +166,8 @@ export function startProvisioning(app: FastifyInstance) {
         }, agentTransaction);
       } catch (error) {
         const issue = issueOf(error);
-        await prisma.invoice.updateMany({ where: { id: invoice.id, subscriptionId: null }, data: { provisioningIssue: issue } });
-        app.log.warn({ orderId: order.id, issue }, 'Perpanjangan akan dicoba kembali.');
+        await prisma.invoice.updateMany({ where: { id: invoice.id, subscriptionId: null, provisioningAttempts: invoice.provisioningAttempts, order: { status: 'PAID' } }, data: failureData(invoice.provisioningAttempts, issue) });
+        app.log.warn({ orderId: order.id, issue }, 'Aktivasi langganan belum berhasil.');
       }
     }
   }
@@ -201,7 +208,7 @@ export function startProvisioning(app: FastifyInstance) {
 
   async function prepareOrders() {
     const queue = await prisma.invoice.findMany({
-      where: { status: 'PAID', subscriptionId: null, order: { type: 'NEW', status: 'PAID', user: { status: 'ACTIVE' } } },
+      where: { status: 'PAID', subscriptionId: null, provisioningAttempts: { lt: maxAttempts }, order: { type: 'NEW', status: 'PAID', user: { status: 'ACTIVE' } } },
       include: { order: { include: { plan: true } } },
       orderBy: { updatedAt: 'asc' },
       take: 5,
@@ -236,10 +243,10 @@ export function startProvisioning(app: FastifyInstance) {
           await prisma.$transaction(tx => queueRefund(tx, order.id, invoice.id, 'Kapasitas node habis.'));
         } else {
           await prisma.invoice.updateMany({
-            where: { id: invoice.id, subscriptionId: null, order: { status: 'PAID' } },
-            data: { provisioningIssue: issue },
+            where: { id: invoice.id, subscriptionId: null, provisioningAttempts: invoice.provisioningAttempts, order: { status: 'PAID' } },
+            data: failureData(invoice.provisioningAttempts, issue),
           });
-          if (issue !== 'starting') app.log.warn({ orderId: order.id, issue }, 'Provisioning akan dicoba kembali.');
+          if (issue !== 'starting') app.log.warn({ orderId: order.id, issue }, 'Pembuatan instance belum berhasil.');
 
         }
       }
@@ -248,7 +255,7 @@ export function startProvisioning(app: FastifyInstance) {
 
   async function prepareTrials() {
     const queue = await prisma.trialClaim.findMany({
-      where: { status: 'APPROVED', user: { status: 'ACTIVE' }, subscription: { status: 'PENDING' } },
+      where: { status: 'APPROVED', provisioningAttempts: { lt: maxAttempts }, user: { status: 'ACTIVE' }, subscription: { status: 'PENDING' } },
       include: { subscription: { include: { plan: true } } },
       orderBy: { updatedAt: 'asc' }, take: 5,
     });
@@ -283,9 +290,9 @@ export function startProvisioning(app: FastifyInstance) {
       } catch (error) {
         const issue = issueOf(error);
         await prisma.trialClaim.updateMany({
-          where: { id: trial.id, status: 'APPROVED' }, data: { provisioningIssue: issue },
+          where: { id: trial.id, status: 'APPROVED', provisioningAttempts: trial.provisioningAttempts }, data: failureData(trial.provisioningAttempts, issue),
         });
-        if (issue !== 'starting') app.log.warn({ trialId: trial.id, issue }, 'Provisioning trial akan dicoba kembali.');
+        if (issue !== 'starting') app.log.warn({ trialId: trial.id, issue }, 'Pembuatan instance trial belum berhasil.');
       }
     }
   }

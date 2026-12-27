@@ -29,6 +29,7 @@ export interface PlanItem {
   durationDays: number;
   cpuMilli: number;
   memoryMiB: number;
+  storageMiB?: number;
   maxSessions: number;
   isTrial: boolean;
   isFeatured: boolean;

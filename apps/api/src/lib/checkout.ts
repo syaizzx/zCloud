@@ -38,7 +38,8 @@ export async function checkoutUrl(invoice: { id: string; number: string; amountI
         !['ACTIVE', 'EXPIRED'].includes(sub.status))) return null;
     const free = await freeCapacity(tx, invoice.id);
     if (!fits(free, { cpuMilli: order.purchasedCpuMilli ?? order.plan.cpuMilli,
-      memoryMiB: order.purchasedMemoryMiB ?? order.plan.memoryMiB }, sub?.status === 'ACTIVE' ? sub.plan : undefined)) return null;
+      memoryMiB: order.purchasedMemoryMiB ?? order.plan.memoryMiB, storageMiB: order.plan.storageMiB },
+      sub?.status === 'ACTIVE' ? sub.plan : sub ? { cpuMilli: 0, memoryMiB: 0, storageMiB: sub.plan.storageMiB } : undefined)) return null;
     const existing = await tx.payment.findUnique({
       where: { provider_externalId: { provider: 'midtrans', externalId: invoice.number } },
     });
@@ -73,6 +74,25 @@ type PendingPayment = {
   invoice: { orderId: string };
 };
 
+// Expiry is local to the reservation. A later verified settlement still needs
+// accounting and must not consume capacity released to another buyer.
+export async function closeUnpaid(paymentId: string, expired: boolean) {
+  return prisma.$transaction(async tx => {
+    await lockCapacity(tx);
+    const now = new Date();
+    const payment = await tx.payment.findUnique({ where: { id: paymentId }, include: { invoice: true } });
+    if (!payment || payment.provider !== 'midtrans' || payment.status !== 'PENDING' || payment.invoice.status !== 'PENDING') return;
+    await tx.payment.update({ where: { id: paymentId }, data: { status: expired ? 'EXPIRED' : 'FAILED' } });
+    await tx.invoice.update({ where: { id: payment.invoiceId }, data: expired
+      ? { status: 'EXPIRED', expiredAt: now } : { status: 'CANCELLED', cancelledAt: now } });
+    await tx.order.update({ where: { id: payment.invoice.orderId }, data: {
+      status: expired ? 'EXPIRED' : 'CANCELLED', reservedUntil: null,
+    } });
+    await tx.auditLog.create({ data: { action: expired ? 'billing.payment.expired' : 'billing.payment.failed',
+      targetType: 'Invoice', targetId: payment.invoiceId } });
+  });
+}
+
 async function verifyPayment(payment: PendingPayment, config: { serverKey: string; production: boolean }) {
   const host = config.production ? 'api.midtrans.com' : 'api.sandbox.midtrans.com';
   const verified = await midtrans(config.serverKey, host, `/v2/${encodeURIComponent(payment.externalId)}/status`);
@@ -80,22 +100,37 @@ async function verifyPayment(payment: PendingPayment, config: { serverKey: strin
       !matchesAmount(verified.gross_amount, payment.amountIDR)) throw new Error('Status Midtrans tidak sesuai invoice.');
   const paid = verified.transaction_status === 'settlement' ||
     (verified.transaction_status === 'capture' && verified.fraud_status === 'accept');
-  if (!paid) return false;
+  if (!paid) {
+    const status = verified.transaction_status;
+    if (status === 'expire' || status === 'deny' || status === 'cancel' || status === 'failure') {
+      await closeUnpaid(payment.id, status === 'expire');
+    }
+    return false;
+  }
   const paidAt = new Date();
   const changed = await prisma.$transaction(async tx => {
     await lockCapacity(tx);
-    const settled = await tx.payment.updateMany({ where: { id: payment.id, status: 'PENDING' }, data: { status: 'SETTLED', paidAt } });
+    const settled = await tx.payment.updateMany({ where: { id: payment.id, status: { in: ['PENDING', 'EXPIRED', 'FAILED'] } }, data: { status: 'SETTLED', paidAt } });
     if (!settled.count) return false;
-    const invoice = await tx.invoice.update({ where: { id: payment.invoiceId }, data: { status: 'PAID', paidAt } });
+    const invoice = await tx.invoice.findUniqueOrThrow({ where: { id: payment.invoiceId } });
+    await tx.invoice.update({ where: { id: payment.invoiceId }, data: { status: 'PAID', paidAt } });
     await tx.order.update({ where: { id: payment.invoice.orderId }, data: { status: 'PAID' } });
     // A released slot may already belong to another checkout.
-    if (invoice.dueAt <= new Date()) {
+    if (invoice.status !== 'PENDING' || invoice.dueAt <= new Date()) {
       await queueRefund(tx, payment.invoice.orderId, payment.invoiceId, 'Pembayaran terkonfirmasi setelah reservasi berakhir.');
     }
     await tx.auditLog.create({ data: { action: 'billing.payment.settled', targetType: 'Invoice', targetId: payment.invoiceId } });
     return true;
   });
   return changed;
+}
+
+export async function expireOverdue() {
+  const overdue = await prisma.payment.findMany({
+    where: { provider: 'midtrans', status: 'PENDING', invoice: { status: 'PENDING', dueAt: { lte: new Date() } } },
+    select: { id: true }, take: 100,
+  });
+  for (const row of overdue) await closeUnpaid(row.id, true);
 }
 
 export function registerCheckout(app: FastifyInstance, wakeProvisioning: () => void) {
@@ -105,10 +140,15 @@ export function registerCheckout(app: FastifyInstance, wakeProvisioning: () => v
     if (polling) return;
     polling = true;
     try {
+      await expireOverdue();
       const config = await readMidtrans();
       if (!config) return;
       const payments = await prisma.payment.findMany({
-        where: { provider: 'midtrans', status: 'PENDING' },
+        where: { provider: 'midtrans', OR: [
+          { status: 'PENDING' },
+          { status: 'EXPIRED', invoice: { dueAt: { gt: new Date(Date.now() - 86_400_000) } },
+            updatedAt: { lt: new Date(Date.now() - 15 * 60_000) } },
+        ] },
         include: { invoice: { select: { orderId: true } } }, orderBy: { updatedAt: 'asc' }, take: 10,
       });
       for (const payment of payments) {
@@ -118,11 +158,12 @@ export function registerCheckout(app: FastifyInstance, wakeProvisioning: () => v
         } catch {
           app.log.warn({ paymentId: payment.id }, 'Pemeriksaan ulang Midtrans belum berhasil.');
         }
-        await prisma.payment.updateMany({ where: { id: payment.id, status: 'PENDING' }, data: { updatedAt: new Date() } });
+        await prisma.payment.updateMany({ where: { id: payment.id, status: payment.status }, data: { updatedAt: new Date() } });
       }
     } catch { app.log.warn('Pemeriksaan ulang pembayaran tertunda.'); }
     finally { polling = false; }
   }
+  app.addHook('onReady', async () => { void reconcile(); });
   const timer = setInterval(() => { void reconcile(); }, 60_000);
   timer.unref();
   app.addHook('onClose', async () => { closed = true; clearInterval(timer); });
@@ -146,7 +187,7 @@ export function registerCheckout(app: FastifyInstance, wakeProvisioning: () => v
     });
     if (!payment) return reply.code(404).send();
     if (!matchesAmount(gross_amount, payment.amountIDR)) return reply.code(400).send();
-    if (payment.status === 'SETTLED') return { ok: true };
+    if (payment.status === 'SETTLED' || payment.status === 'REFUNDED') return { ok: true };
     const settled = await verifyPayment(payment, config);
     if (settled) wakeProvisioning();
     return { ok: true };

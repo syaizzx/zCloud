@@ -18,9 +18,10 @@ export function InvoicePlan({ invoice }: { invoice: Invoice }) {
 
 export function InvoiceTime({ invoice }: { invoice: Invoice }) {
   const paid = invoice.status === 'PAID';
-  const date = paid ? invoice.paidAt : invoice.dueAt;
+  const refunded = invoice.status === 'REFUNDED';
+  const date = refunded ? invoice.refundedAt : paid ? invoice.paidAt : invoice.dueAt;
   return <td data-label="Waktu (WIB)" className="py-3 text-xs">
-    <span className="zc-muted">{paid ? 'Dibayar' : 'Batas bayar'}</span>
+    <span className="zc-muted">{refunded ? 'Dikembalikan' : paid ? 'Dibayar' : 'Batas bayar'}</span>
     <p>{date ? time.format(new Date(date)) : '—'}</p>
     {invoice.activeUntil && <><p className="zc-muted mt-1">Aktif hingga</p>
       <p>{time.format(new Date(invoice.activeUntil))}</p></>}

@@ -1,5 +1,6 @@
 'use client';
 
+import { BillingReview } from './billing-review';
 import { StatusBadge } from '@/components/status-badge';
 import { provisioningLabel } from '@/lib/billing';
 import { formatIDR } from '@/lib/format';
@@ -41,7 +42,10 @@ export function OperatorReviews({ queue, busy, decide }: {
                 <p className="text-sm font-semibold">{row.label}{row.reference && ` · ${row.reference}`}</p>
                 <p className="break-all text-xs text-slate-500">{row.user.name} · {row.user.email}</p>
               </div>
-              {row.status === 'APPROVED' ? <StatusBadge label={provisioningLabel(row.provisioningIssue)} tone={row.provisioningIssue && row.provisioningIssue !== 'starting' ? 'warn' : 'info'} /> : (
+              {row.provisioningIssue?.startsWith('review:') ? <div className="w-full">
+                <p className="zc-pass-error">Aktivasi terhenti setelah 10 percobaan · {row.provisioningIssue.slice(7)}</p>
+                <BillingReview kind={row.resource} id={row.id} />
+              </div> : row.status === 'APPROVED' ? <StatusBadge label={provisioningLabel(row.provisioningIssue)} tone={row.provisioningIssue && row.provisioningIssue !== 'starting' ? 'warn' : 'info'} /> : (
                 <div className="flex gap-2">
                   <button type="button" disabled={busy} className="rounded-lg border border-slate-200 px-3 py-2 text-sm disabled:opacity-50"
                     onClick={() => void decide(row.resource, row.id, 'reject')}>Tolak</button>

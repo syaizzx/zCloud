@@ -13,7 +13,7 @@ import { canRenew, invoiceProgress, type BillingOverview } from '@/lib/billing';
 import { panelRequest } from '@/lib/instances';
 import { usePolling } from '@/lib/use-polling';
 
-type Capacity = { cpuMilli: number; memoryMiB: number };
+type Capacity = { storageMiB?: number; cpuMilli: number; memoryMiB: number };
 
 export default function BillingPage() {
   const router = useRouter();
@@ -172,7 +172,8 @@ export default function BillingPage() {
                       const quote = sub.upgradeQuotes?.[plan.slug];
                       if (!quote) return null;
                       const enough = free && free.cpuMilli >= plan.cpuMilli - sub.plan.cpuMilli &&
-                        free.memoryMiB >= plan.memoryMiB - sub.plan.memoryMiB;
+                        free.memoryMiB >= plan.memoryMiB - sub.plan.memoryMiB &&
+                        (free.storageMiB === undefined || free.storageMiB >= (plan.storageMiB ?? 1024) - sub.plan.storageMiB);
                       return <div key={plan.slug} className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
                         <div><strong>{plan.name}</strong> · {formatIDR(quote.amountIDR)}
                           <p className="zc-muted text-xs">Sisa {quote.days} hari · Berakhir {formatDate(sub.expiresAt)}</p>

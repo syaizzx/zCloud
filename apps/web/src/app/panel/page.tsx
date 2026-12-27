@@ -7,6 +7,7 @@ import { Activity, ArrowUpRight, Link2, Server, ShieldCheck } from 'lucide-react
 import { ResourceCharts, type ResourceSample } from '@/components/resource-charts';
 import { RevenueChart, type RevenuePoint } from '@/components/revenue-chart';
 import { AppShell } from '@/components/app-shell';
+import { BillingReview } from '@/components/billing-review';
 import { OperatorReviews, type ReviewQueue } from '@/components/operator-reviews';
 import { StatusBadge } from '@/components/status-badge';
 import { formatCpu, formatIDR, formatRam } from '@/lib/format';
@@ -19,13 +20,14 @@ interface Overview {
   activePlans: number;
   pendingTrials: number;
   pendingInvoices: number;
-  refunds: { id: string; amountIDR: number; payment: { invoice: { number: string } } }[];
+  refunds: { id: string; amountIDR: number; reason: string; payment: { provider: string; invoice: { number: string; user: { email: string } } } }[];
 }
 
 interface Inventory {
   agentOnline: boolean;
   node?: {
     name: string; cpuMilli: number; memoryMiB: number; allocatedCpuMilli: number; allocatedMemoryMiB: number; instances: number;
+    disk?: { budget: number; allocated: number; legacy: number };
     host?: { cpuMilli: number; memoryMiB: number } | null;
   } | null;
   unassigned: { engineId: string; runtime: string; cpuMilli: number; memoryMiB: number }[];
@@ -139,15 +141,18 @@ export default function OperatorPanel() {
         </dl>
         {inventory && <section className="zc-card mb-5 p-5">
           <h2 className="flex items-center gap-2 font-extrabold"><Server size={18} className="zc-accent" /> Kapasitas node</h2>
-          {inventory.node ? <div className="mt-4 grid gap-4 md:grid-cols-3">
+          {inventory.node ? <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
             <div>
               <h3 className="font-bold">{inventory.node.name}</h3>
               <p className="zc-muted mt-1 text-sm">{inventory.node.instances} instance dialokasikan</p>
+              {inventory.node.disk?.legacy ? <p className="mt-1 text-xs font-medium">{inventory.node.disk.legacy} volume lama belum memiliki kuota disk.</p> : null}
               {inventory.node.host && <p className="zc-muted mt-1 text-xs">Host Docker · {formatCpu(inventory.node.host.cpuMilli)} · {formatRam(inventory.node.host.memoryMiB)}</p>}
             </div>
             {[
               { label: 'CPU', used: inventory.node.allocatedCpuMilli, total: inventory.node.cpuMilli, format: formatCpu },
               { label: 'RAM', used: inventory.node.allocatedMemoryMiB, total: inventory.node.memoryMiB, format: formatRam },
+              ...(inventory.node.disk ? [{ label: 'disk', used: inventory.node.disk.allocated, total: inventory.node.disk.budget,
+                format: (mib: number) => formatRam(mib).replace(' RAM', '') }] : []),
             ].map(({ label, used, total, format }) => <div key={label}>
               <p className="flex flex-wrap justify-between gap-2 text-sm"><strong>Alokasi {label}</strong><span className="zc-muted">{format(used)} / {format(total)}</span></p>
               <progress className="mt-2 block h-2 w-full accent-[#245ce3]" aria-label={`Alokasi ${label}`} value={used} max={Math.max(1, total)} />
@@ -165,7 +170,12 @@ export default function OperatorPanel() {
             <h2 className="font-semibold">Pengembalian dana menunggu operator</h2>
             <ul className="mt-3 space-y-1 text-sm">
               {metrics.refunds.map(item => (
-                <li key={item.id}>{item.payment.invoice.number} · {formatIDR(item.amountIDR)}</li>
+                <li key={item.id} className="break-words border-t border-slate-200 py-3">
+                  <strong>{item.payment.invoice.number} · {formatIDR(item.amountIDR)}</strong>
+                  <p className="zc-muted">{item.payment.invoice.user.email} · {item.payment.provider}</p>
+                  <p>{item.reason}</p>
+                  <BillingReview id={item.id} kind="refund" />
+                </li>
               ))}
             </ul>
           </section>
