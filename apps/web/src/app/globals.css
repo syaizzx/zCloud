@@ -185,3 +185,6 @@
     color: var(--zc-muted); font: 600 .7rem var(--font-jakarta);
   }
 }
+
+.zc-featured-plan { background: linear-gradient(135deg, #eff6ff, #ffffff); }
+[data-theme="dark"] .zc-featured-plan { background: linear-gradient(135deg, #152e55, #111b2c); }

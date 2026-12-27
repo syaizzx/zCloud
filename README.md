@@ -88,3 +88,7 @@ Panel admin menampilkan kapasitas fisik yang dilaporkan Docker, anggaran node un
 ## Keamanan
 
 Buka **Akun** untuk mengganti kata sandi. Operator mengelola pendaftaran dan sesi pelanggan melalui **Panel Admin → Pengguna & Akses**. Installer memasang firewall khusus jaringan bot. Lihat [panduan keamanan VPS](infra/security.md) untuk verifikasi email, penerapan 2FA wajib, dan konfigurasi kuota disk.
+
+## Reset instalasi uji
+
+Untuk memulai ulang semua data pada deployment standar `/opt/zcloud`, jalankan `sudo bash reset-test.sh --yes` dari checkout. Perintah ini menghapus semua instance node dan sesi WhatsApp, database web termasuk akun admin dan pelanggan, langganan serta tagihan, konfigurasi deployment, dan sertifikat Caddy. File proyek bot di checkout tetap ada. Setelah reset selesai, jalankan `sudo bash install.sh` untuk membuat instalasi dan akun operator baru. Siapkan backup jika masih ada data yang dibutuhkan.

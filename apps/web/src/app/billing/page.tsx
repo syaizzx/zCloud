@@ -168,7 +168,7 @@ export default function BillingPage() {
               key={plan.slug}
               className={`flex flex-col rounded-2xl border p-5 ${
                 plan.isFeatured
-                  ? 'border-[#1948c8] bg-gradient-to-br from-blue-50 to-white'
+                  ? 'zc-featured-plan border-[#1948c8]'
                   : 'border-slate-200 bg-white'
               }`}
             >

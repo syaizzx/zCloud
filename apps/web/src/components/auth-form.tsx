@@ -4,7 +4,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { OAuthButtons, oauthMessage, type OAuthProvider } from './oauth-buttons';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { ArrowLeft, Check } from 'lucide-react';
+import { ArrowLeft, Check, Eye, EyeOff } from 'lucide-react';
 import { STATIC_PLANS, formatCpu, formatIDR, formatRam } from '@/lib/format';
 
 interface AuthFormProps {
@@ -25,6 +25,9 @@ export function AuthForm({ mode }: AuthFormProps) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmation, setConfirmation] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmation, setShowConfirmation] = useState(false);
   const [otp, setOtp] = useState('');
   const [otpRequired, setOtpRequired] = useState(false);
   const [emailRequired, setEmailRequired] = useState(false);
@@ -53,6 +56,10 @@ export function AuthForm({ mode }: AuthFormProps) {
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     if (access !== 'ready') return;
+    if (isRegister && password !== confirmation) {
+      setMessage({ text: 'Konfirmasi kata sandi belum sama.', isError: true });
+      return;
+    }
     setLoading(true);
     setMessage(null);
     try {
@@ -75,10 +82,11 @@ export function AuthForm({ mode }: AuthFormProps) {
       }
       if (isRegister) {
         setPassword('');
+        setConfirmation('');
         setLoading(false);
         setMessage({ text: data.verificationRequired
-          ? 'Periksa email untuk tautan verifikasi. Jika belum menerima tautan, hubungi operator.'
-          : 'Lanjutkan ke halaman Masuk.', isError: false });
+          ? 'Jika email dapat digunakan, periksa kotak masuk atau spam untuk tautan verifikasi. Jika sudah punya akun, silakan masuk. Hubungi operator jika email tidak diterima.'
+          : 'Jika pendaftaran berhasil, silakan masuk. Jika sudah punya akun, gunakan email dan kata sandi Anda.', isError: false });
         return;
       }
       setMessage({ text: 'Berhasil masuk. Mengalihkan…', isError: false });
@@ -144,6 +152,10 @@ export function AuthForm({ mode }: AuthFormProps) {
             <OAuthButtons providers={providers} intent={isRegister ? 'register' : 'login'} plan={selectedPlan?.slug} />
             <p className="mt-4 text-center text-xs text-slate-500">atau gunakan email</p>
           </div>}
+          {message && <div role={message.isError ? 'alert' : 'status'} aria-live="polite"
+            className={`mt-4 rounded-xl px-3.5 py-3 text-sm font-medium ${message.isError ? 'bg-rose-50 text-rose-800' : 'bg-emerald-50 text-emerald-800'}`}>
+            {message.text}
+          </div>}
           <form method="post" onSubmit={onSubmit} className="mt-6">
             <fieldset disabled={access !== 'ready' || loading} className="space-y-4 disabled:opacity-60">
             {isRegister && (
@@ -181,9 +193,10 @@ export function AuthForm({ mode }: AuthFormProps) {
 
             <div>
               <label htmlFor="password" className="mb-1.5 block text-sm font-semibold">Kata sandi</label>
+              <div className="relative">
               <input
                 id="password"
-                type="password"
+                type={showPassword ? 'text' : 'password'}
                 maxLength={128}
                 autoComplete={isRegister ? 'new-password' : 'current-password'}
                 required
@@ -191,9 +204,32 @@ export function AuthForm({ mode }: AuthFormProps) {
                 value={password}
                 onChange={e => setPassword(e.target.value)}
                 placeholder={isRegister ? 'Minimal 12 karakter' : 'Masukkan kata sandi'}
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-[#1948c8] focus:ring-2 focus:ring-blue-100"
+                aria-describedby={isRegister ? 'password-help' : undefined}
+                className="w-full rounded-xl border border-slate-300 py-2.5 pl-3.5 pr-12 text-sm outline-none focus:border-[#1948c8] focus:ring-2 focus:ring-blue-100"
               />
+              <button type="button" aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'} aria-pressed={showPassword}
+                className="absolute inset-y-0 right-0 grid w-11 place-items-center text-slate-600" onClick={() => setShowPassword(value => !value)}>
+                {showPassword ? <EyeOff size={19} /> : <Eye size={19} />}
+              </button>
+              </div>
+              {isRegister && <p id="password-help" className="mt-1 text-xs text-slate-600">Gunakan 12–128 karakter.</p>}
             </div>
+
+            {isRegister && <div>
+              <label htmlFor="confirmation" className="mb-1.5 block text-sm font-semibold">Konfirmasi kata sandi</label>
+              <div className="relative">
+                <input id="confirmation" type={showConfirmation ? 'text' : 'password'} required minLength={12} maxLength={128}
+                  autoComplete="new-password" value={confirmation} onChange={event => setConfirmation(event.target.value)}
+                  aria-invalid={confirmation.length > 0 && password !== confirmation}
+                  aria-describedby={confirmation && password !== confirmation ? 'confirmation-error' : undefined}
+                  className="w-full rounded-xl border border-slate-300 py-2.5 pl-3.5 pr-12 text-sm outline-none focus:border-[#1948c8] focus:ring-2 focus:ring-blue-100" />
+                <button type="button" aria-label={showConfirmation ? 'Sembunyikan konfirmasi kata sandi' : 'Tampilkan konfirmasi kata sandi'} aria-pressed={showConfirmation}
+                  className="absolute inset-y-0 right-0 grid w-11 place-items-center text-slate-600" onClick={() => setShowConfirmation(value => !value)}>
+                  {showConfirmation ? <EyeOff size={19} /> : <Eye size={19} />}
+                </button>
+              </div>
+              {confirmation && password !== confirmation && <p id="confirmation-error" className="mt-1 text-xs text-rose-700">Kata sandi belum sama.</p>}
+            </div>}
 
             {otpRequired && <label className="grid gap-1 text-sm">Kode authenticator
               <input autoFocus required inputMode="numeric" autoComplete="one-time-code" maxLength={6} pattern="[0-9]{6}"
@@ -212,22 +248,13 @@ export function AuthForm({ mode }: AuthFormProps) {
             </fieldset>
             {emailRequired && <button type="button" className="mt-3 text-sm font-semibold text-[#1948c8]" onClick={async () => {
               try {
-                await fetch('/api/auth/resend-verification', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                const response = await fetch('/api/auth/resend-verification', { method: 'POST', headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({ email }) });
+                if (!response.ok) throw new Error('resend failed');
                 setMessage({ text: 'Periksa email atau hubungi operator untuk tautan verifikasi.', isError: false });
               } catch { setMessage({ text: 'Layanan belum tersedia. Coba lagi nanti.', isError: true }); }
             }}>Kirim ulang tautan verifikasi</button>}
 
-            {message && (
-              <p
-                role="status"
-                className={`mt-4 rounded-xl px-3.5 py-2.5 text-xs font-medium ${
-                  message.isError ? 'bg-rose-50 text-rose-700' : 'bg-emerald-50 text-emerald-700'
-                }`}
-              >
-                {message.text}
-              </p>
-            )}
           </form>
 
           {!isRegister && <Link href="/reset-password" className="mt-4 inline-block text-sm font-semibold text-[#1948c8]">Lupa kata sandi?</Link>}
