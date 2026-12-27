@@ -1,3 +1,4 @@
+import { lockCapacity } from './capacity.js';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { prisma } from '@zcloud/database';
 import { isSameOrigin } from './auth.js';
@@ -24,12 +25,12 @@ export function registerOperatorReview(app: FastifyInstance, getSession: Session
       }),
       (await checkoutEnabled()) ? [] : prisma.invoice.findMany({
         where: { status: 'PENDING', dueAt: { gt: new Date() }, payments: { none: {} },
-          order: { status: 'PENDING', type: { in: ['NEW', 'RENEWAL'] } }, user: { status: 'ACTIVE' } },
+          order: { status: 'PENDING', type: { in: ['NEW', 'RENEWAL', 'UPGRADE'] } }, user: { status: 'ACTIVE' } },
         orderBy: { dueAt: 'asc' }, take: 30,
         select: invoiceFields,
       }),
       prisma.invoice.findMany({
-        where: { status: 'PAID', subscriptionId: null, order: { status: 'PAID', type: { in: ['NEW', 'RENEWAL'] } } },
+        where: { status: 'PAID', subscriptionId: null, order: { status: 'PAID', type: { in: ['NEW', 'RENEWAL', 'UPGRADE'] } } },
         orderBy: { paidAt: 'asc' }, take: 30, select: invoiceFields,
       }),
     ]);
@@ -58,7 +59,6 @@ export function registerOperatorReview(app: FastifyInstance, getSession: Session
     }
 
     const approve = decision === 'approve';
-    const now = new Date();
     const changed = await prisma.$transaction(async tx => {
       if (resource === 'trial') {
         const result = await tx.trialClaim.updateMany({
@@ -72,11 +72,13 @@ export function registerOperatorReview(app: FastifyInstance, getSession: Session
           });
         }
       } else {
+        await lockCapacity(tx);
+        const now = new Date();
         const invoice = await tx.invoice.findUnique({ where: { id }, select: { orderId: true, number: true, amountIDR: true } });
         if (!invoice) return false;
         const result = await tx.invoice.updateMany({
           where: { id, status: 'PENDING', dueAt: { gt: now }, payments: { none: {} },
-            order: { status: 'PENDING', type: { in: ['NEW', 'RENEWAL'] } }, user: { status: 'ACTIVE' } },
+            order: { status: 'PENDING', type: { in: ['NEW', 'RENEWAL', 'UPGRADE'] } }, user: { status: 'ACTIVE' } },
           data: approve ? { status: 'PAID', paidAt: now } : { status: 'CANCELLED', cancelledAt: now },
         });
         if (!result.count) return false;

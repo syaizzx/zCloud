@@ -171,3 +171,22 @@ export function setDesired(db, id, desired, expectedIdentity) {
     db.prepare('UPDATE instances SET desired = ? WHERE id = ?').run(desired, id);
   });
 }
+
+// Reserve the larger allocation before touching Docker. A retry after a timeout
+// can safely reapply the same limits to the same instance.
+export function upgradePlan(db, id, planId, expected) {
+  return atomic(db, () => {
+    const row = getInstance(db, id, expected.identity);
+    const plan = db.prepare('SELECT * FROM plans WHERE id = ?').get(planId);
+    if (!plan || plan.cpu_milli !== expected.cpu || plan.memory_mib !== expected.memory ||
+        row.cpu_milli > expected.cpu || row.memory_mib > expected.memory || row.storage_mib > expected.storage) {
+      throw new Error('Batas CPU/RAM paket node berbeda dari pesanan.');
+    }
+    if (row.desired === 'deleting') throw new Error('Instance sedang dihapus.');
+    requireCapacity(db, getNode(db), expected.cpu - (row.parked ? 0 : row.cpu_milli),
+      expected.memory - (row.parked ? 0 : row.memory_mib));
+    db.prepare('UPDATE instances SET plan_id=?, cpu_milli=?, memory_mib=?, storage_mib=?, parked=0 WHERE id=?')
+      .run(planId, expected.cpu, expected.memory, expected.storage, id);
+    return getInstance(db, id, expected.identity);
+  });
+}

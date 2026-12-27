@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { allocation, atomic, getInstance, openStore, reserve, saveNode, savePlan, setDesired, setParked } from '../engine/store.mjs';
+import { allocation, atomic, getInstance, openStore, reserve, saveNode, savePlan, setDesired, setParked, upgradePlan } from '../engine/store.mjs';
 
 test('archiving frees resources and keeps the original instance and session key', () => {
   const directory = mkdtempSync(join(tmpdir(), 'zcloud-engine-test-'));
@@ -70,6 +70,31 @@ test('SQLite databases from older installs retain instance identities and alloca
       assert.equal(allocation(db).memory_mib, 512);
     } finally { db.close(); }
   } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('upgrade reserves only the delta and preserves identity and session across retries', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'zcloud-upgrade-'));
+  const db = openStore(directory);
+  try {
+    saveNode(db, 'node', 1000, 1024, { engine_id: 'fixture', cpu_milli: 1000, memory_mib: 1024 });
+    savePlan(db, 'starter', 500, 512);
+    savePlan(db, 'medium', 1000, 1024);
+    const first = reserve(db, 'first', 'starter', 'whatsapp');
+    const session = () => db.prepare('SELECT secret FROM session_keys WHERE instance_id = ?').get('first').secret;
+    const secret = session();
+    const second = reserve(db, 'second', 'starter', 'whatsapp');
+    const upgrade = () => upgradePlan(db, first.id, 'medium', { identity: first.identity, cpu: 1000, memory: 1024, storage: 2048 });
+    assert.throws(upgrade, /Kapasitas/);
+    assert.equal(getInstance(db, first.id).plan_id, 'starter');
+    atomic(db, () => setParked(db, second, true));
+    assert.equal(upgrade().storage_mib, 2048);
+    assert.equal(upgrade().identity, first.identity);
+    assert.equal(session(), secret);
+    assert.equal(allocation(db).cpu_milli, 1000);
+  } finally {
+    db.close();
     rmSync(directory, { recursive: true, force: true });
   }
 });

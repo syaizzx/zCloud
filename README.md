@@ -32,7 +32,19 @@ Kode bot digunakan bersama. Konfigurasi, database lokal, dan sesi WhatsApp disim
 2. Operator buka **Panel Admin → Pengajuan pelanggan**, lalu pilih **Terima trial**. Untuk invoice yang dibayar manual, pilih **Konfirmasi bayar** setelah dana diterima. Jika pembayaran online aktif, pembayaran terverifikasi langsung memulai proses pembuatan bot.
 3. Bot dibuat sesuai paket dan muncul otomatis di **Instance Saya** setelah siap. Jika statusnya **Menunggu kapasitas node**, sistem akan mencoba lagi setelah kuota tersedia. Instance yang berhenti masih memakai alokasi paketnya.
 
-Untuk memperpanjang paket berbayar, buka **Billing & Paket → Perpanjang langganan**, lalu pilih **Perpanjang bot ini**. Setelah pembayaran dikonfirmasi, masa aktif bertambah pada instance yang sama. Sesi WhatsApp, konfigurasi, dan database tetap digunakan.
+### Pembelian, perpanjangan, dan upgrade
+
+- **Pembelian baru** membuat bot baru. Masa aktif dimulai setelah bot siap.
+- **Perpanjang bot ini** menambah durasi paket yang sama dari akhir masa aktif, atau dari saat aktivasi ulang jika langganan sudah kedaluwarsa.
+- **Upgrade paket** pada bot aktif menaikkan batas CPU dan RAM di instance yang sama. Pilih paket yang lebih tinggi di **Billing & Paket → Perpanjang atau upgrade**. Harga penuh paket tujuan menambahkan 30 hari di luar sisa masa aktif, termasuk untuk Play. Tidak ada potongan prorata. Sesi WhatsApp, konfigurasi, dan database tetap digunakan. Kuota disk diterapkan jika XFS project quota aktif.
+
+Dashboard dan Billing mencatat jenis transaksi serta waktu pembayaran dalam WIB. Batas bayar menunjukkan waktu terakhir pembayaran invoice. Masa aktif setelah transaksi disimpan saat aktivasi berhasil. Invoice lama yang belum menyimpan tanggal ini tetap menampilkan durasi yang dibeli jika tersedia. Lihat tanggal berakhir terkini di langganan.
+
+### Jika checkout bermasalah
+
+Invoice baru menahan kapasitas CPU dan RAM selama 30 menit. Upgrade bot aktif hanya memerlukan selisih kapasitas. Invoice yang sudah dibayar tetap menahan kapasitas selama proses aktivasi. Jika agent sementara tidak tersedia, sistem mencoba kembali setiap 15 detik dengan identitas bot yang sama. Cek status invoice sebelum memesan ulang.
+
+Jika node menolak alokasi karena penuh setelah pembayaran atau Midtrans baru mengonfirmasi setelah batas bayar, transaksi masuk antrean **Pengembalian dana menunggu operator**. Operator harus memeriksa transaksi di Midtrans dan memproses pengembalian dana. Status antrean tidak berarti dana sudah dikembalikan.
 
 Saat langganan kedaluwarsa, bot dihentikan dan kuota CPU/RAM dilepas. Data tetap tersedia untuk perpanjangan, yang akan mengambil kuota lagi jika diperlukan. Operator dapat mengaktifkan penghapusan data yang sudah diarsipkan dengan mengisi `ZCLOUD_EXPIRED_RETENTION_DAYS` di `/opt/zcloud/.env` lalu menjalankan ulang installer. Nilai awal `0` menyimpan data arsip. Siapkan backup dan tentukan masa retensi sebelum mengaktifkan penghapusan otomatis.
 

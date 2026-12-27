@@ -4,7 +4,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { allocation, atomic, getInstance, getNode, openStore, reserve, saveNode, savePlan, setDesired, setParked } from './store.mjs';
+import { allocation, atomic, getInstance, getNode, openStore, reserve, saveNode, savePlan, setDesired, setParked, upgradePlan } from './store.mjs';
 import { applyDesired, collectUsage, configureDisk, containerId, docker, inspectContainer, physicalCapacity, prepareSessionVolume, requireNodeEngine, replaceRuntime, resources, runtimeImage } from './docker.mjs';
 
 const help = `zCloud node engine (akses operator Docker)
@@ -221,7 +221,7 @@ async function main(argv) {
     if (group === 'plan' && action === 'list' && !raw.length) {
       return show(db.prepare('SELECT * FROM plans ORDER BY id').all());
     }
-    if (group === 'instance' && action === 'create') {
+    if (group === 'instance' && ['create', 'upgrade'].includes(action)) {
       const options = args(raw, { plan: { type: 'string' }, runtime: { type: 'string' } });
       const identity = process.env.ZCLOUD_INSTANCE_IDENTITY;
       const expected = identity ? { identity,
@@ -236,6 +236,27 @@ async function main(argv) {
         throw new Error('Kapasitas fisik berubah. Sesuaikan anggaran dengan node set.');
       }
       docker(['image', 'inspect', runtimeImage(runtime), '--format', '{{.Id}}']);
+      if (action === 'upgrade') {
+        if (!expected) throw new Error('Identitas instance diperlukan.');
+        const plan = id(options.plan, 'Paket');
+        upgradePlan(db, options.identifier, plan, expected);
+        return show(atomic(db, () => {
+          const row = getInstance(db, options.identifier, identity);
+          if (row.plan_id !== plan || row.parked || row.desired === 'deleting') throw new Error('Status instance berubah.');
+          const resource = resources(node, row);
+          const container = containerId(resource);
+          if (row.storage_project) configureDisk('resize', resource.volume, row);
+          if (container) docker(['container', 'update', '--cpus', String(row.cpu_milli / 1000),
+            '--memory', row.memory_mib + 'm', '--memory-swap', row.memory_mib + 'm', container]);
+          const secret = db.prepare('SELECT secret FROM session_keys WHERE instance_id = ?').get(row.id)?.secret;
+          const observed = applyDesired(node, row, secret);
+          if ((row.desired === 'running' && observed.status !== 'running') ||
+              (observed.id && (observed.configured_cpu_milli !== row.cpu_milli || observed.configured_memory_mib !== row.memory_mib))) {
+            throw new Error('Batas instance belum diterapkan.');
+          }
+          return { ...row, observed };
+        }));
+      }
       reserve(db, options.identifier, id(options.plan, 'Paket'), runtime, expected);
       return show(reconcile(db, options.identifier, identity));
     }

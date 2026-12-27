@@ -1,3 +1,4 @@
+import { accountMail } from './mail-template.js';
 import { smtpError } from './smtp-error.js';
 import { prisma } from '@zcloud/database';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -130,10 +131,11 @@ export function registerOperatorAuth(app: FastifyInstance, getSession: OperatorL
     if (result.status === 429) return reply.code(429).send({ error: 'Batas pengiriman email tercapai.' });
     if (result.email) {
       try {
+        const reset = result.resetLink && accountMail('Atur ulang kata sandi', 'Gunakan tombol ini untuk memilih kata sandi baru bagi akun zCloud Anda.', result.resetLink, 'Atur ulang kata sandi', 'Tautan berlaku 30 menit dan hanya dapat digunakan sekali.');
         const sent = result.smtpTest
           ? await sendAccountEmail(result.email, 'Uji SMTP zCloud', 'Email ini dikirim dari pengaturan SMTP di Panel Admin zCloud.')
-          : result.resetLink
-          ? await sendAccountEmail(result.email, 'Atur ulang kata sandi zCloud', `Tautan reset berlaku 30 menit.\n\n${result.resetLink}`)
+          : reset
+          ? await sendAccountEmail(result.email, 'Atur ulang kata sandi zCloud', reset.text, reset.html)
           : await sendVerification(result.email);
         if (!sent) return reply.code(409).send({ error: result.smtpTest ? 'SMTP belum aktif.' : 'Tautan email tidak dapat dikirim untuk akun ini.' });
       } catch (reason) {

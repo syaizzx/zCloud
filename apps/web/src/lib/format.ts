@@ -18,7 +18,7 @@ export function formatCpu(cpuMilli: number): string {
 }
 
 export function formatRam(memoryMiB: number): string {
-  return memoryMiB >= 1024 ? `${memoryMiB / 1024} GiB RAM` : `${memoryMiB} MiB RAM`;
+  return memoryMiB >= 1024 ? `${(memoryMiB / 1024).toLocaleString('id-ID', { maximumFractionDigits: 2 })} GiB RAM` : `${memoryMiB} MiB RAM`;
 }
 
 export interface PlanItem {

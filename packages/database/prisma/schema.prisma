@@ -301,6 +301,7 @@ model Invoice {
   amountIDR      Int
   status         InvoiceStatus @default(PENDING)
   dueAt          DateTime
+  activeUntil    DateTime?
   paidAt         DateTime?
   expiredAt      DateTime?
   cancelledAt    DateTime?

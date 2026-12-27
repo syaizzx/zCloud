@@ -23,7 +23,7 @@ export function OperatorReviews({ queue, busy, decide }: {
   const rows = [
     ...queue.trials.map(trial => ({ ...trial, resource: 'trial' as const, label: 'Trial Play', reference: '' })),
     ...queue.invoices.map(invoice => ({ ...invoice, resource: 'invoice' as const,
-      label: invoice.order.type === 'RENEWAL' ? `Perpanjangan ${invoice.order.plan.name}` : invoice.order.plan.name,
+      label: invoice.order.type === 'UPGRADE' ? `Upgrade ke ${invoice.order.plan.name}` : invoice.order.type === 'RENEWAL' ? `Perpanjangan ${invoice.order.plan.name}` : invoice.order.plan.name,
       reference: `${invoice.number} · ${formatIDR(invoice.amountIDR)}` })),
   ];
 

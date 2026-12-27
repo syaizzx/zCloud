@@ -8,7 +8,7 @@ export function extendExpiration(expiresAt: Date | null, now: Date, durationDays
 
 export async function lockSubscription(tx: Prisma.TransactionClient, id: string) {
   await tx.$queryRaw`SELECT id FROM subscriptions WHERE id = ${id} FOR UPDATE`;
-  return tx.subscription.findUnique({ where: { id }, include: { managedInstance: true } });
+  return tx.subscription.findUnique({ where: { id }, include: { managedInstance: true, plan: true } });
 }
 
 export async function requestTrial(tx: Prisma.TransactionClient, userId: string, planId: string) {

@@ -17,9 +17,11 @@ export type BillingOverview = {
     amountIDR: number;
     status: string;
     dueAt: string;
+    activeUntil?: string | null;
+    paidAt?: string | null;
     provisioningIssue?: string | null;
     subscription?: { managedInstance: { id: string; purgedAt: string | null } | null } | null;
-    order?: { status: string; type?: string; plan?: { name: string } };
+    order?: { status: string; type?: string; purchasedDurationDays?: number | null; plan?: { name: string } };
   }[];
 };
 
@@ -37,6 +39,7 @@ export function provisioningLabel(issue?: string | null) {
 export function invoiceProgress(invoice: BillingOverview['invoices'][number]) {
   if (invoice.order?.status === 'REFUND_PENDING') return 'Pengembalian dana menunggu operator.';
   if (invoice.status === 'PAID' && invoice.order?.status === 'PAID' && !invoice.subscription?.managedInstance) {
+    if (invoice.order.type === 'UPGRADE' && !invoice.provisioningIssue) return 'Memproses upgrade';
     if (invoice.order.type === 'RENEWAL' && !invoice.provisioningIssue) return 'Memproses perpanjangan';
     return provisioningLabel(invoice.provisioningIssue);
   }

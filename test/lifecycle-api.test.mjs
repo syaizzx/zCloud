@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -25,19 +25,20 @@ async function until(check, timeout = 35_000) {
   throw new Error('Test fixture did not reach its expected state.');
 }
 
-test('paid renewal preserves customer data; operator enrollment and access controls require fresh verification', {
+test('registration, operator security, upgrades, last-slot race, payment retries and duplicate webhooks', {
   skip: !database && 'Set ZCLOUD_TEST_DATABASE_URL to test with PostgreSQL.',
-  timeout: 160_000,
+  timeout: 220_000,
 }, async () => {
   const url = new URL(database);
   url.searchParams.set('schema', `zcloud_test_${randomUUID().replaceAll('-', '')}`);
   const dir = await mkdtemp(join(tmpdir(), 'zcloud-lifecycle-'));
   const socket = join(dir, 'agent.sock');
   const instances = new Map();
+  let failure = 0;
   const agent = createServer(async (request, response) => {
     let content = '';
     for await (const chunk of request) content += chunk;
-    const { engineId, identity, action } = JSON.parse(content);
+    const { engineId, identity, action, cpu, memory } = JSON.parse(content);
     const send = (value, status = 200) => {
       response.writeHead(status, { 'content-type': 'application/json' });
       response.end(JSON.stringify(value));
@@ -51,11 +52,16 @@ test('paid renewal preserves customer data; operator enrollment and access contr
     });
     if (action === 'metrics') return send({ running: 1, samples: [{ identity: 'f'.repeat(32), cpuMilli: 250, memoryMiB: 216 }] });
     if (action === 'provision') {
+      if (failure) return send({}, failure);
       if (!instances.has(engineId)) instances.set(engineId, { identity, paired: false, data: '', parked: false });
       return send({ identity, observed: { status: 'running', health: 'healthy' } });
     }
     const row = instances.get(engineId);
     if (row?.identity !== identity) return send({}, 404);
+    if (action === 'upgrade') {
+      Object.assign(row, { cpu_milli: cpu, memory_mib: memory });
+      return send(row);
+    }
     if (action === 'whatsapp-status') return send({ state: row.paired ? 'connected' : 'unpaired' });
     if (action === 'park' || action === 'resume') {
       row.parked = action === 'park';
@@ -92,7 +98,7 @@ test('paid renewal preserves customer data; operator enrollment and access contr
     process.env.DATABASE_URL = url.href;
     const { PrismaClient } = await import('../packages/database/dist/index.js');
     db = new PrismaClient();
-    api = spawn(process.execPath, ['--import', './test/fixtures/oauth-provider.mjs', 'apps/api/dist/server.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    api = spawn(process.execPath, ['--import', './test/fixtures/oauth-provider.mjs', '--import', './test/fixtures/midtrans.mjs', 'apps/api/dist/server.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     api.stdout.on('data', chunk => { output = (output + chunk).slice(-4000); });
     api.stderr.on('data', chunk => { output = (output + chunk).slice(-4000); });
     await until(async () => (await fetch(origin + '/healthz').catch(() => null))?.ok, 15_000);
@@ -113,14 +119,21 @@ test('paid renewal preserves customer data; operator enrollment and access contr
       const create = () => post('/api/auth/register', { email, name: 'Fixture User', password });
       const response = await create();
       assert.equal(response.status, 202, await response.clone().text());
-      assert.equal(response.headers.get('set-cookie'), null);
+      const proof = response.headers.get('set-cookie').split(';')[0];
+      assert.match(proof, /^zcloud_signup=/);
       const repeated = await create();
       assert.equal(repeated.status, 202);
       assert.deepEqual(await response.json(), await repeated.json());
       assert.equal((await post('/api/auth/login', { email, password })).status, 403);
       const { stdout } = await run(process.execPath, ['apps/api/dist/verify-email-link.js', email], { env });
       const token = new URL(stdout.trim()).hash.slice(1);
-      assert.equal((await post('/api/auth/verify-email', { token, password })).status, 200);
+      const before = await db.user.findUniqueOrThrow({ where: { email } });
+      assert.equal((await post('/api/auth/verify-email', { token, password: 'attacker1' })).status, 428);
+      assert.equal((await post('/api/auth/verify-email', { token, currentPassword: 'wrong' })).status, 403);
+      const confirm = email === 'other@example.test' ? await post('/api/auth/verify-email', { token, currentPassword: password })
+        : await post('/api/auth/verify-email', { token }, proof);
+      assert.equal(confirm.status, 200);
+      assert.equal((await db.user.findUniqueOrThrow({ where: { email } })).passwordHash, before.passwordHash);
       assert.equal((await post('/api/auth/verify-email', { token, password })).status, 400);
       const login = await post('/api/auth/login', { email, password });
       assert.equal(login.status, 200, await login.clone().text());
@@ -294,6 +307,30 @@ test('paid renewal preserves customer data; operator enrollment and access contr
     assert.equal(same.id, item.id);
     assert.equal(instances.size, 1);
 
+    const payload = { plan: 'medium', subscriptionId: original.id, upgrade: true };
+    const order = (body, session = buyer) => post('/api/billing/orders', { ...body, idempotencyKey: randomUUID() }, session);
+    assert.equal((await order(payload, stranger)).status, 409);
+    const upgrade = await order(payload);
+    assert.equal(upgrade.status, 201);
+    const upgraded = await upgrade.json();
+    assert.equal(upgraded.order.type, 'UPGRADE');
+    assert.equal(upgraded.invoice.amountIDR, 89000);
+    assert.equal((await order(payload)).status, 409);
+    const approveInvoice = id => post('/api/operator/reviews/invoice/' + id, { decision: 'approve' }, admin);
+    assert.equal((await approveInvoice(upgraded.invoice.id)).status, 200);
+    const afterUpgrade = await fulfilled(upgraded.invoice.id);
+    const history = (await get('/api/billing/overview', buyer)).invoices;
+    for (const [type, end] of [['NEW', original.expiresAt], ['RENEWAL', renewed.expiresAt], ['UPGRADE', afterUpgrade.expiresAt]]) {
+      assert.ok(history.some(inv => inv.order.type === type && inv.activeUntil === end.toISOString() && inv.paidAt));
+    }
+    assert.equal(afterUpgrade.id, original.id);
+    assert.equal(afterUpgrade.planId, upgraded.order.planId);
+    assert.equal(afterUpgrade.expiresAt - reactivated.expiresAt, 30 * day);
+    assert.equal(machine.cpu_milli, 1000);
+    assert.equal(machine.paired, true);
+    assert.equal(machine.data, 'unique customer configuration');
+    assert.equal((await order({ ...payload, plan: 'starter' })).status, 409);
+
     await db.subscription.update({ where: { id: original.id }, data: { status: 'EXPIRED', expiresAt: new Date(0), suspendedAt: new Date(0) } });
     machine.parked = true;
     await until(() => !instances.has(item.engineId));
@@ -301,6 +338,52 @@ test('paid renewal preserves customer data; operator enrollment and access contr
     assert.equal((await get('/api/instances', buyer)).instances.length, 0);
     const purged = await post('/api/billing/orders', { plan: 'starter', subscriptionId: original.id }, buyer);
     assert.equal(purged.status, 409);
+
+    // The fake node has exactly one Medium slot. Submit from two accounts at once.
+    const race = await Promise.all([buyer, stranger].map(cookie => order({ plan: 'medium' }, cookie)));
+    assert.deepEqual(race.map(r => r.status).sort(), [201, 409]);
+    const winner = await race.find(r => r.status === 201).json();
+    assert.equal((await get('/api/billing/availability', buyer)).available.starter, false);
+    failure = 409;
+    const approvals = await Promise.all([approveInvoice(winner.invoice.id), approveInvoice(winner.invoice.id)]);
+    assert.deepEqual(approvals.map(r => r.status).sort(), [200, 409]);
+    await until(async () => (await db.order.findUnique({ where: { id: winner.order.id } })).status === 'REFUND_PENDING');
+    assert.equal(await db.refund.count({ where: { payment: { invoiceId: winner.invoice.id } } }), 1);
+    assert.equal(instances.size, 0);
+    failure = 503;
+    const retryId = await place();
+    await until(async () => (await db.invoice.findUnique({ where: { id: retryId } })).provisioningIssue === 'runtime');
+    failure = 0;
+    await fulfilled(retryId);
+    assert.equal(instances.size, 1);
+
+    await run(process.execPath, ['--input-type=module', '-e', `
+      import { prisma } from './packages/database/dist/index.js';
+      import { changeIntegration } from './apps/api/dist/lib/integration-settings.js';
+      await prisma.$transaction(tx => changeIntegration(tx, 'midtrans', 'save', { production: false, serviceSecret: 'fixture-midtrans-key' }));
+      await prisma.$disconnect();
+    `], { env });
+    const notify = invoice => {
+      const order_id = invoice.number;
+      const gross_amount = invoice.amountIDR + '.00';
+      const signature_key = createHash('sha512').update(order_id + '200' + gross_amount + 'fixture-midtrans-key').digest('hex');
+      return post('/api/billing/webhooks/midtrans', { order_id, gross_amount, status_code: '200', signature_key });
+    };
+    const firstSnap = await order({ plan: 'medium' });
+    assert.equal(firstSnap.status, 201);
+    const snap = await firstSnap.json();
+    assert.ok(snap.checkoutUrl?.startsWith('https://app.sandbox.midtrans.com/'));
+    assert.equal((await order({ plan: 'starter' }, stranger)).status, 409);
+    await db.invoice.update({ where: { id: snap.invoice.id }, data: { dueAt: new Date(0) } });
+    const nextSnap = await (await order({ plan: 'medium' }, stranger)).json();
+    assert.ok(nextSnap.checkoutUrl);
+    assert.equal((await notify(snap.invoice)).status, 200);
+    assert.equal((await db.order.findUniqueOrThrow({ where: { id: snap.order.id } })).status, 'REFUND_PENDING');
+    const duplicates = await Promise.all([notify(nextSnap.invoice), notify(nextSnap.invoice)]);
+    assert.deepEqual(duplicates.map(response => response.status), [200, 200]);
+    await fulfilled(nextSnap.invoice.id);
+    assert.equal(await db.payment.count({ where: { invoiceId: nextSnap.invoice.id, status: 'SETTLED' } }), 1);
+    assert.equal(instances.size, 2);
 
     const changedPassword = 'changed-fixture-password2';
     assert.equal((await post('/api/account/security/password', { currentPassword: password, newPassword: changedPassword }, buyer)).status, 200);

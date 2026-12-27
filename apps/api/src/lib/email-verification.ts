@@ -1,4 +1,4 @@
-import { passwordError } from './password-policy.js';
+import { accountMail } from './mail-template.js';
 import type { FastifyInstance } from 'fastify';
 import { Resolver } from 'node:dns/promises';
 import { isIP } from 'node:net';
@@ -6,7 +6,7 @@ import ipaddr from 'ipaddr.js';
 import nodemailer from 'nodemailer';
 import { readSmtp } from './integration-settings.js';
 import { prisma } from '@zcloud/database';
-import { authOrigin, checkRateLimit, createSessionToken, getClientIp, hashPassword, hashSessionToken, isSameOrigin, isAccountEmail } from './auth.js';
+import { authOrigin, checkRateLimit, createSessionToken, getClientIp, secureSession, verifyPassword, hashSessionToken, isSameOrigin, isAccountEmail } from './auth.js';
 
 export const emailVerificationRequired = authOrigin.startsWith('https://') || process.env.ZCLOUD_REQUIRE_VERIFIED_EMAIL === 'true';
 export const verifiedAccount = { OR: [{ emailVerificationRequired: false }, { emailVerifiedAt: { not: null } }] } as const;
@@ -39,7 +39,7 @@ async function publicAddress(host: string) {
 
 type SmtpConnection = NonNullable<Awaited<ReturnType<typeof readSmtp>>>;
 
-async function dispatchMail(config: SmtpConnection, email: string, subject: string, text: string) {
+async function dispatchMail(config: SmtpConnection, email: string, subject: string, text: string, html?: string) {
   // Connect to the vetted IP directly to avoid resolving it again. Verify TLS against the configured hostname.
   const host = config.fromPanel ? await publicAddress(config.host) : config.host;
   const transport = nodemailer.createTransport({
@@ -49,7 +49,7 @@ async function dispatchMail(config: SmtpConnection, email: string, subject: stri
     disableFileAccess: true, disableUrlAccess: true,
     auth: config.username ? { user: config.username, pass: config.password } : undefined,
   });
-  await transport.sendMail({ from: config.from, to: { address: email, name: '' }, subject, text });
+  await transport.sendMail({ from: config.from, to: { address: email, name: '' }, subject, text, html });
   return true;
 }
 
@@ -58,14 +58,21 @@ export async function sendVerification(email: string) {
   if (!config) return false;
   const link = await buildVerificationLink(email);
   if (!link) return false;
-  return dispatchMail(config, email, 'Verifikasi email zCloud',
-    `Buka tautan ini untuk memverifikasi akun dan menetapkan kata sandi. Tautan berlaku satu jam.\n\n${link}`);
+  const mail = accountMail('Konfirmasi alamat email Anda', 'Terima kasih sudah mendaftar di zCloud. Buka tautan ini di browser yang Anda gunakan saat mendaftar untuk mengaktifkan akun.', link, 'Verifikasi email', 'Tautan berlaku satu jam dan hanya dapat digunakan sekali.');
+  return dispatchMail(config, email, 'Verifikasi email zCloud', mail.text, mail.html);
 }
 
-export async function sendAccountEmail(email: string, subject: string, text: string) {
+export async function sendAccountEmail(email: string, subject: string, text: string, html?: string) {
   const config = await readSmtp();
-  return config ? dispatchMail(config, email, subject, text) : false;
+  return config ? dispatchMail(config, email, subject, text, html) : false;
 }
+
+// Each registration attempt has a fresh scrypt salt, including duplicate attempts.
+// The cookie proves the browser created this particular password, without granting a session.
+export function registrationProof(hash: string) {
+  return hashSessionToken('registration:' + hash);
+}
+export const proofOptions = { path: '/api/auth/verify-email', secure: secureSession, httpOnly: true, sameSite: 'strict' as const };
 
 export function registerEmailVerification(app: FastifyInstance) {
   app.post<{ Body: { email?: string } }>('/api/auth/resend-verification', async (request, reply) => {
@@ -78,34 +85,36 @@ export function registerEmailVerification(app: FastifyInstance) {
     return reply.code(202).send(verifyNotice);
   });
 
-  app.post<{ Body: { token?: string; password?: string } }>('/api/auth/verify-email', async (request, reply) => {
+  app.post<{ Body: { token?: string; currentPassword?: string } }>('/api/auth/verify-email', async (request, reply) => {
     if (!isSameOrigin(request)) return reply.code(403).send({ error: 'Permintaan lintas origin ditolak.' });
     if (!checkRateLimit(`verification-token:${getClientIp(request)}`, 15)) return reply.code(429).send({ error: 'Coba lagi nanti.' });
-    const { token, password } = request.body ?? {};
-    if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token) ||
-        typeof password !== 'string') {
-      return reply.code(400).send({ error: 'Tautan atau kata sandi tidak valid.' });
-    }
+    const { token, currentPassword } = request.body ?? {};
+    const invalid = { error: 'Tautan sudah digunakan atau kedaluwarsa. Minta tautan baru dari halaman masuk.' };
+    if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) return reply.code(400).send(invalid);
     const tokenHash = hashSessionToken(token);
-    const entry = await prisma.emailVerification.findUnique({ where: { tokenHash } });
-    if (!entry || entry.expiresAt <= new Date()) return reply.code(400).send({ error: 'Tautan verifikasi sudah tidak berlaku.' });
-    const error = passwordError(password);
-    if (error) return reply.code(400).send({ error });
-    const passwordHash = await hashPassword(password);
+    const entry = await prisma.emailVerification.findUnique({ where: { tokenHash }, include: { user: { select: { passwordHash: true } } } });
+    if (!entry || entry.expiresAt <= new Date()) return reply.code(400).send(invalid);
+    const { passwordHash } = entry.user;
+    if (request.cookies.zcloud_signup !== registrationProof(passwordHash)) {
+      if (!currentPassword) return reply.code(428).send({ error: 'Konfirmasi kata sandi pendaftaran di browser ini.' });
+      if (typeof currentPassword !== 'string' || currentPassword.length > 128 || !await verifyPassword(currentPassword, passwordHash))
+        return reply.code(403).send({ error: 'Kata sandi pendaftaran tidak cocok.' });
+    }
     const verified = await prisma.$transaction(async tx => {
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${entry.userId} FOR UPDATE`;
       const now = new Date();
       const consumed = await tx.emailVerification.deleteMany({
-        where: { tokenHash, expiresAt: { gt: now }, user: { role: 'CUSTOMER', status: 'ACTIVE', emailVerifiedAt: null } },
+        where: { tokenHash, expiresAt: { gt: now }, user: { role: 'CUSTOMER', status: 'ACTIVE', emailVerifiedAt: null, passwordHash } },
       });
       if (!consumed.count) return false;
-      await tx.user.update({ where: { id: entry.userId }, data: { emailVerifiedAt: now, passwordHash } });
+      await tx.user.update({ where: { id: entry.userId }, data: { emailVerifiedAt: now } });
       await tx.session.updateMany({ where: { userId: entry.userId, revokedAt: null }, data: { revokedAt: now } });
       await tx.passwordReset.deleteMany({ where: { userId: entry.userId } });
       await tx.auditLog.create({ data: { actorId: entry.userId, targetId: entry.userId, targetType: 'User', action: 'auth.email_verified' } });
       return true;
     });
     if (!verified) return reply.code(400).send({ error: 'Tautan verifikasi sudah tidak berlaku.' });
+    reply.clearCookie('zcloud_signup', proofOptions);
     return { ok: true };
   });
 }

@@ -37,12 +37,15 @@ case "$action" in
     xfs_quota -x -c "project -s -p $path $project" /storage
     xfs_quota -x -c "limit -p bsoft=0 bhard=${mib}m $project" /storage
     ;;
-  verify) [ -d "$path" ] || fail 'Direktori volume tidak ditemukan.' ;;
+  verify|resize) [ -d "$path" ] || fail 'Direktori volume tidak ditemukan.' ;;
   *) fail 'Aksi tidak valid.' ;;
 esac
 actual=$(xfs_io -c "stat" "$path" | awk '/fsxattr.projid/ {print $NF}')
 if [ "$actual" != "$project" ]; then
   fail 'Project ID tidak terpasang.'
+fi
+if [ "$action" = resize ]; then
+  xfs_quota -x -c "limit -p bsoft=0 bhard=${mib}m $project" /storage
 fi
 quota=$(xfs_quota -x -c "quota -p -b -N $project" /storage)
 printf '%s\n' "$quota" | awk -v hard="$((mib * 1024))" '$4 == hard {ok=1} END {exit !ok}' ||

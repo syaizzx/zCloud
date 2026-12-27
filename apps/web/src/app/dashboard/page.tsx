@@ -4,6 +4,7 @@ import { useCallback, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowUpRight, CreditCard, Layers3, Server, Timer } from 'lucide-react';
+import { InvoicePlan, InvoiceTime } from '@/components/invoice-details';
 import { AppShell } from '@/components/app-shell';
 import { StatusBadge } from '@/components/status-badge';
 import { formatCpu, formatDate, formatIDR, formatRam } from '@/lib/format';
@@ -149,10 +150,10 @@ export default function DashboardPage() {
             <thead>
               <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
                 <th className="py-2.5 pr-4 font-semibold">No. Invoice</th>
-                <th className="py-2.5 pr-4 font-semibold">Paket</th>
+                <th className="py-2.5 pr-4 font-semibold">Transaksi</th>
                 <th className="py-2.5 pr-4 font-semibold">Nominal</th>
                 <th className="py-2.5 pr-4 font-semibold">Status</th>
-                <th className="py-2.5 font-semibold">Jatuh Tempo</th>
+                <th className="py-2.5 font-semibold">Waktu (WIB)</th>
               </tr>
             </thead>
             <tbody>
@@ -162,13 +163,13 @@ export default function DashboardPage() {
                 invoices.slice(0, 5).map(inv => (
                   <tr key={inv.id} className="border-b border-slate-100 last:border-0">
                     <td data-label="Nomor invoice" className="font-mono-code py-3 pr-4 text-xs">{inv.number}</td>
-                    <td data-label="Paket" className="py-3 pr-4">{inv.order?.plan?.name ?? 'Paket'}</td>
+                    <InvoicePlan invoice={inv} />
                     <td data-label="Nominal" className="py-3 pr-4">{formatIDR(inv.amountIDR)}</td>
                     <td data-label="Status" className="py-3 pr-4">
                       <StatusBadge label={inv.status} />
                       {invoiceProgress(inv) && <p className="mt-1 text-xs text-slate-600">{invoiceProgress(inv)}</p>}
                     </td>
-                    <td data-label="Jatuh tempo" className="py-3">{formatDate(inv.dueAt)}</td>
+                    <InvoiceTime invoice={inv} />
                   </tr>
                 ))
               )}

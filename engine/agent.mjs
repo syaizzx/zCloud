@@ -15,7 +15,7 @@ function requestArgs(input) {
   if (input.action === 'capacity') return ['node', 'status'];
   if (input.action === 'metrics') return ['node', 'metrics'];
   if (input.action === 'list') return ['instance', 'list'];
-  if (input.action === 'provision') {
+  if (['provision', 'upgrade'].includes(input.action)) {
     if (typeof input.engineId !== 'string' || !/^order-[a-f0-9]{26}$/.test(input.engineId) ||
         typeof input.identity !== 'string' || !identityPattern.test(input.identity) ||
         typeof input.plan !== 'string' || !idPattern.test(input.plan) ||
@@ -24,7 +24,7 @@ function requestArgs(input) {
         (input.storage !== undefined && (!Number.isSafeInteger(input.storage) || input.storage < 1 || input.storage > 99_999_999))) {
       throw new Error('invalid_request');
     }
-    return ['instance', 'create', input.engineId, '--plan', input.plan, '--runtime', 'whatsapp'];
+    return ['instance', input.action === 'upgrade' ? 'upgrade' : 'create', input.engineId, '--plan', input.plan, '--runtime', 'whatsapp'];
   }
   if (!actions.has(input.action) || !idPattern.test(input.engineId ?? '') || !identityPattern.test(input.identity ?? '')) {
     throw new Error('invalid_request');
@@ -73,10 +73,10 @@ const server = createServer(async (request, response) => {
     send(200, JSON.parse(stdout));
   } catch (error) {
     const code = error?.stderr?.includes('tidak ditemukan') ? 'missing_instance' : 'engine_unavailable';
-    if (['provision', 'resume'].includes(input.action) && error?.stderr?.includes('Kapasitas CPU/RAM node tidak cukup')) {
+    if (['provision', 'resume', 'upgrade'].includes(input.action) && error?.stderr?.includes('Kapasitas CPU/RAM node tidak cukup')) {
       return send(409, { error: 'capacity' });
     }
-    if (input.action === 'provision' && /Batas CPU\/RAM paket node berbeda|Paket [a-z0-9-]+ tidak ditemukan/.test(error?.stderr ?? '')) {
+    if (['provision', 'upgrade'].includes(input.action) && /Batas CPU\/RAM paket node berbeda|Paket [a-z0-9-]+ tidak ditemukan/.test(error?.stderr ?? '')) {
       return send(422, { error: 'plan_mismatch' });
     }
     send(code === 'missing_instance' ? 404 : 503, { error: code });
