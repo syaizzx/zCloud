@@ -36,13 +36,13 @@ Kode bot digunakan bersama. Konfigurasi, database lokal, dan sesi WhatsApp disim
 
 - **Pembelian baru** membuat bot baru. Masa aktif dimulai setelah bot siap.
 - **Perpanjang bot ini** menambah durasi paket yang sama dari akhir masa aktif, atau dari saat aktivasi ulang jika langganan sudah kedaluwarsa.
-- **Upgrade paket** pada bot aktif menaikkan batas CPU dan RAM di instance yang sama. Pilih paket yang lebih tinggi di **Billing & Paket → Perpanjang atau upgrade**. Harga penuh paket tujuan menambahkan 30 hari di luar sisa masa aktif, termasuk untuk Play. Tidak ada potongan prorata. Sesi WhatsApp, konfigurasi, dan database tetap digunakan. Kuota disk diterapkan jika XFS project quota aktif.
+- **Upgrade paket** pada bot aktif menaikkan batas CPU dan RAM di instance yang sama. Pilih paket yang lebih tinggi di **Billing & Paket → Perpanjang atau upgrade**. Tanggal berakhir tetap sama. Biaya upgrade dihitung dari harga paket tujuan dikali sisa hari, dibagi durasi paket tujuan. Sisa hari dibulatkan ke atas, termasuk masa aktif yang sudah diperpanjang. Nominal akhir dibulatkan ke rupiah terdekat. Contohnya, paket Rp30.000 per 30 hari dengan sisa 23 hari dikenakan Rp23.000. Sesi WhatsApp, konfigurasi, dan database tetap digunakan. Kuota disk diterapkan jika XFS project quota aktif.
 
 Dashboard dan Billing mencatat jenis transaksi serta waktu pembayaran dalam WIB. Batas bayar menunjukkan waktu terakhir pembayaran invoice. Masa aktif setelah transaksi disimpan saat aktivasi berhasil. Invoice lama yang belum menyimpan tanggal ini tetap menampilkan durasi yang dibeli jika tersedia. Lihat tanggal berakhir terkini di langganan.
 
 ### Jika checkout bermasalah
 
-Invoice baru menahan kapasitas CPU dan RAM selama 30 menit. Upgrade bot aktif hanya memerlukan selisih kapasitas. Invoice yang sudah dibayar tetap menahan kapasitas selama proses aktivasi. Jika agent sementara tidak tersedia, sistem mencoba kembali setiap 15 detik dengan identitas bot yang sama. Cek status invoice sebelum memesan ulang.
+Invoice baru menahan kapasitas CPU dan RAM hingga 30 menit. Batas bayar upgrade tidak melewati akhir masa aktif. Upgrade bot aktif hanya memerlukan selisih kapasitas. Invoice yang sudah dibayar tetap menahan kapasitas selama proses aktivasi. Jika agent sementara tidak tersedia, sistem mencoba kembali setiap 15 detik dengan identitas bot yang sama. Cek status invoice sebelum memesan ulang.
 
 Jika node menolak alokasi karena penuh setelah pembayaran atau Midtrans baru mengonfirmasi setelah batas bayar, transaksi masuk antrean **Pengembalian dana menunggu operator**. Operator harus memeriksa transaksi di Midtrans dan memproses pengembalian dana. Status antrean tidak berarti dana sudah dikembalikan.
 

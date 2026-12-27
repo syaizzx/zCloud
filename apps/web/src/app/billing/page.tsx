@@ -79,7 +79,7 @@ export default function BillingPage() {
     }
   }
 
-  async function handleOrder(slug: string, subscriptionId?: string, upgrade = false) {
+  async function handleOrder(slug: string, subscriptionId?: string, quotedAmountIDR?: number) {
     const key = subscriptionId ? subscriptionId + ':' + slug : slug;
     setBusySlug(key);
     setNotice(null);
@@ -88,7 +88,7 @@ export default function BillingPage() {
       const res = await fetch('/api/billing/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ plan: slug, subscriptionId, upgrade, idempotencyKey }),
+        body: JSON.stringify({ plan: slug, subscriptionId, upgrade: quotedAmountIDR !== undefined, quotedAmountIDR, idempotencyKey }),
       });
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
@@ -148,11 +148,11 @@ export default function BillingPage() {
         </div>
       )}
 
-      <p className="zc-muted mb-4 text-sm">Kapasitas dicadangkan selama 30 menit setelah invoice dibuat. Bayar sebelum jatuh tempo.</p>
+      <p className="zc-muted mb-4 text-sm">Kapasitas dicadangkan hingga 30 menit setelah invoice dibuat. Bayar sebelum jatuh tempo.</p>
       {renewable.length > 0 && (
         <section id="perpanjangan" className="mb-6 zc-card p-4 sm:p-5">
           <h2 className="font-semibold">Perpanjang atau upgrade</h2>
-          <p className="zc-muted mt-1 text-sm">Upgrade berlaku setelah pembayaran diproses. Harga penuh menambah 30 hari di luar sisa masa aktif. Data dan sesi WhatsApp tetap di bot ini.</p>
+          <p className="zc-muted mt-1 text-sm">Upgrade berlaku setelah pembayaran diproses. Biaya mengikuti tarif paket tujuan untuk sisa hari. Tanggal berakhir tetap sama. Data dan sesi WhatsApp tetap di bot ini.</p>
           <ul className="mt-2 divide-y divide-slate-100">
             {renewable.map(sub => (
               <li key={sub.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
@@ -164,19 +164,22 @@ export default function BillingPage() {
                   className="rounded-xl bg-[#1948c8] px-3 py-2 font-semibold text-white disabled:opacity-50">
                   {busySlug === sub.id + ':' + sub.plan.slug ? 'Memproses…' : 'Perpanjang bot ini'}
                 </button>}
-                {sub.status === 'ACTIVE' && plans.some(plan => plan.priceIDR > sub.plan.priceIDR) && (
+                {sub.status === 'ACTIVE' && plans.some(plan => sub.upgradeQuotes?.[plan.slug]) && (
                   <details className="w-full">
                     <summary className="zc-accent cursor-pointer py-1 font-semibold">Upgrade paket</summary>
                     {plans.filter(plan => !plan.isTrial && plan.priceIDR > sub.plan.priceIDR &&
                       plan.cpuMilli >= sub.plan.cpuMilli && plan.memoryMiB >= sub.plan.memoryMiB).map(plan => {
+                      const quote = sub.upgradeQuotes?.[plan.slug];
+                      if (!quote) return null;
                       const enough = free && free.cpuMilli >= plan.cpuMilli - sub.plan.cpuMilli &&
                         free.memoryMiB >= plan.memoryMiB - sub.plan.memoryMiB;
                       return <div key={plan.slug} className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
-                        <div><strong>{plan.name}</strong> · {formatIDR(plan.priceIDR)}
+                        <div><strong>{plan.name}</strong> · {formatIDR(quote.amountIDR)}
+                          <p className="zc-muted text-xs">Sisa {quote.days} hari · Berakhir {formatDate(sub.expiresAt)}</p>
                           <p className="zc-muted text-xs">{formatCpu(plan.cpuMilli)} · {formatRam(plan.memoryMiB)}</p>
                         </div>
                         <button type="button" className="zc-btn" disabled={!enough || busySlug !== null}
-                          onClick={() => void handleOrder(plan.slug, sub.id, true)}>
+                          onClick={() => void handleOrder(plan.slug, sub.id, quote.amountIDR)}>
                           {!free ? 'Memeriksa kapasitas…' : !enough ? 'Kapasitas penuh' : 'Upgrade ke ' + plan.name}
                         </button>
                       </div>;

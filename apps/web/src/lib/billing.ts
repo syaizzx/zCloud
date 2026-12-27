@@ -8,6 +8,7 @@ export type BillingOverview = {
     label?: string | null;
     status: string;
     expiresAt?: string | null;
+    upgradeQuotes?: Record<string, { days: number; amountIDR: number } | null>;
     plan: { slug: string; name: string; cpuMilli: number; memoryMiB: number; priceIDR: number; isTrial: boolean; isActive: boolean };
     managedInstance?: { id: string; name: string; purgedAt: string | null } | null;
   }[];

@@ -307,14 +307,21 @@ test('registration, operator security, upgrades, last-slot race, payment retries
     assert.equal(same.id, item.id);
     assert.equal(instances.size, 1);
 
-    const payload = { plan: 'medium', subscriptionId: original.id, upgrade: true };
+    const unchangedEnd = new Date(Date.now() + 23 * day);
+    await db.subscription.update({ where: { id: original.id }, data: { expiresAt: unchangedEnd } });
+    const preview = (await get('/api/billing/overview', buyer)).subscriptions.find(sub => sub.id === original.id);
+    assert.deepEqual(preview.upgradeQuotes.medium, { days: 23, amountIDR: 68233 });
+    const payload = { plan: 'medium', subscriptionId: original.id, upgrade: true, quotedAmountIDR: 68233 };
     const order = (body, session = buyer) => post('/api/billing/orders', { ...body, idempotencyKey: randomUUID() }, session);
     assert.equal((await order(payload, stranger)).status, 409);
+    assert.equal((await order({ ...payload, quotedAmountIDR: 1 })).status, 409);
     const upgrade = await order(payload);
     assert.equal(upgrade.status, 201);
     const upgraded = await upgrade.json();
     assert.equal(upgraded.order.type, 'UPGRADE');
-    assert.equal(upgraded.invoice.amountIDR, 89000);
+    assert.equal(upgraded.invoice.amountIDR, 68233);
+    assert.equal(upgraded.order.amountIDR, 68233);
+    assert.equal(upgraded.order.purchasedDurationDays, 0);
     assert.equal((await order(payload)).status, 409);
     const approveInvoice = id => post('/api/operator/reviews/invoice/' + id, { decision: 'approve' }, admin);
     assert.equal((await approveInvoice(upgraded.invoice.id)).status, 200);
@@ -325,7 +332,7 @@ test('registration, operator security, upgrades, last-slot race, payment retries
     }
     assert.equal(afterUpgrade.id, original.id);
     assert.equal(afterUpgrade.planId, upgraded.order.planId);
-    assert.equal(afterUpgrade.expiresAt - reactivated.expiresAt, 30 * day);
+    assert.equal(afterUpgrade.expiresAt.getTime(), unchangedEnd.getTime());
     assert.equal(machine.cpu_milli, 1000);
     assert.equal(machine.paired, true);
     assert.equal(machine.data, 'unique customer configuration');

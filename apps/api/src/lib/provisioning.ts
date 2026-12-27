@@ -112,6 +112,12 @@ export function startProvisioning(app: FastifyInstance) {
           }
           const now = new Date();
           const upgrade = order.type === 'UPGRADE';
+          // Earlier full-price invoices included an extension. Honor their original terms.
+          const prorated = upgrade && order.purchasedDurationDays === 0;
+          if (prorated && (subscription.status !== 'ACTIVE' || !subscription.expiresAt || subscription.expiresAt <= now)) {
+            await queueRefund(tx, order.id, invoice.id, 'Masa aktif berakhir sebelum upgrade dapat diterapkan.');
+            return;
+          }
           if (subscription.managedInstance.ownerId !== order.userId ||
               (upgrade ? subscription.plan.priceIDR >= order.plan.priceIDR : subscription.planId !== order.planId)) {
             await queueRefund(tx, order.id, invoice.id, 'Paket asal sudah berubah.');
@@ -141,7 +147,8 @@ export function startProvisioning(app: FastifyInstance) {
               await tx.managedInstance.update({ where: { id: item.id }, data: { name: 'Bot ' + order.plan.name + item.name.slice(prefix.length) } });
             }
           }
-          const expiresAt = extendExpiration(subscription.expiresAt, now, order.purchasedDurationDays ?? order.plan.durationDays);
+          const expiresAt = prorated ? subscription.expiresAt! :
+            extendExpiration(subscription.expiresAt, now, order.purchasedDurationDays ?? order.plan.durationDays);
           await tx.subscription.update({
             where: { id: subscription.id }, data: { expiresAt, status: 'ACTIVE', suspendedAt: null, ...(upgrade && { planId: order.planId, label: order.plan.name }) },
           });

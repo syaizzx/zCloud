@@ -12,7 +12,7 @@ export function InvoicePlan({ invoice }: { invoice: Invoice }) {
   const duration = order?.purchasedDurationDays;
   return <td data-label="Transaksi" className="py-3 pr-4">
     <strong className="font-semibold">{kind}</strong>
-    <p className="zc-muted text-xs">{order?.plan?.name}{duration ? ` · ${order?.type === 'NEW' ? '' : '+'}${duration} hari` : ''}</p>
+    <p className="zc-muted text-xs">{order?.plan?.name}{order?.type === 'UPGRADE' && duration === 0 ? ' · Prorata, masa aktif tetap' : duration ? ` · ${order?.type === 'NEW' ? '' : '+'}${duration} hari` : ''}</p>
   </td>;
 }
 

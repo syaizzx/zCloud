@@ -7,7 +7,7 @@ import { registerAccountSecurity } from './lib/account-security.js';
 import { consumeTotp, ENROLLMENT_TTL_MS, OPERATOR_SESSION_MS, totpEnabled } from './lib/totp.js';
 import { readAuthPolicy, registerOperatorAuth } from './lib/operator-auth.js';
 import { registerPasswordReset } from './lib/password-reset.js';
-import { lockSubscription, requestTrial } from './lib/subscriptions.js';
+import { lockSubscription, requestTrial, upgradeQuote } from './lib/subscriptions.js';
 import { randomUUID } from 'node:crypto';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
@@ -300,12 +300,12 @@ app.get('/api/auth/me', async (request, reply) => {
 app.get('/api/billing/overview', async (request, reply) => {
   const session = await getSession(request);
   if (!session) return reply.code(401).send({ error: 'Belum masuk.' });
-  const [subscriptions, invoices, trial] = await prisma.$transaction([
+  const [subscriptions, invoices, trial, targets] = await prisma.$transaction([
     prisma.subscription.findMany({
       where: { userId: session.user.id },
       orderBy: { createdAt: 'desc' },
       include: {
-        plan: { select: { slug: true, name: true, cpuMilli: true, memoryMiB: true, priceIDR: true, isTrial: true, isActive: true } },
+        plan: { select: { slug: true, name: true, cpuMilli: true, memoryMiB: true, storageMiB: true, priceIDR: true, isTrial: true, isActive: true } },
         managedInstance: { select: { id: true, name: true, purgedAt: true } },
       },
     }),
@@ -320,13 +320,22 @@ app.get('/api/billing/overview', async (request, reply) => {
     prisma.trialClaim.findUnique({
       where: { userId: session.user.id }, select: { status: true, claimedAt: true, expiresAt: true, provisioningIssue: true },
     }),
+    prisma.plan.findMany({ where: { isActive: true, isTrial: false },
+      select: { slug: true, priceIDR: true, durationDays: true, cpuMilli: true, memoryMiB: true, storageMiB: true } }),
   ], { isolationLevel: 'RepeatableRead' });
   const now = new Date();
   const statusAt = (status: string, expiresAt?: Date | null) =>
     status === 'ACTIVE' && expiresAt && expiresAt <= now ? 'EXPIRED' : status;
   return reply.send({
     user: { ...session.user, trialClaim: trial ? { ...trial, status: statusAt(trial.status, trial.expiresAt) } : null },
-    subscriptions: subscriptions.map(sub => ({ ...sub, status: statusAt(sub.status, sub.expiresAt) })),
+    subscriptions: subscriptions.map(sub => ({
+      ...sub, status: statusAt(sub.status, sub.expiresAt),
+      upgradeQuotes: sub.status === 'ACTIVE' && sub.expiresAt && sub.expiresAt > now
+        ? Object.fromEntries(targets.filter(target => target.priceIDR > sub.plan.priceIDR &&
+          target.cpuMilli >= sub.plan.cpuMilli && target.memoryMiB >= sub.plan.memoryMiB &&
+          target.storageMiB >= sub.plan.storageMiB).map(target => [target.slug, upgradeQuote(target, sub.expiresAt!, now)]))
+        : {},
+    })),
     checkoutEnabled: await checkoutEnabled(),
     invoices: invoices.map(inv => ({ ...inv, status: inv.status === 'PENDING' && inv.dueAt <= now ? 'EXPIRED' : inv.status })),
   });
@@ -340,7 +349,7 @@ app.get('/api/billing/availability', async (request, reply) => {
   return { free, available: Object.fromEntries(plans.map(plan => [plan.slug, free ? fits(free, plan) : null])) };
 });
 
-app.post<{ Body: { plan?: string; subscriptionId?: string; upgrade?: boolean; idempotencyKey?: string } }>(
+app.post<{ Body: { plan?: string; subscriptionId?: string; upgrade?: boolean; quotedAmountIDR?: number; idempotencyKey?: string } }>(
   '/api/billing/orders',
   async (request, reply) => {
     if (!authEnabled) {
@@ -397,6 +406,7 @@ app.post<{ Body: { plan?: string; subscriptionId?: string; upgrade?: boolean; id
         return { order: existing, invoice: existing.invoice, repeated: true };
       }
       let credit;
+      let upgradeEnd: Date | null = null;
       if (renewalId) {
         const sub = await lockSubscription(tx, renewalId);
         if (!sub || sub.userId !== session.user.id || (upgrade ? (sub.status !== 'ACTIVE' || !sub.expiresAt || sub.expiresAt <= new Date() ||
@@ -404,6 +414,7 @@ app.post<{ Body: { plan?: string; subscriptionId?: string; upgrade?: boolean; id
               plan.memoryMiB < sub.plan.memoryMiB || plan.storageMiB < sub.plan.storageMiB) : sub.planId !== plan.id) ||
             (sub.status !== 'ACTIVE' && sub.status !== 'EXPIRED') ||
             !sub.managedInstance || sub.managedInstance.ownerId !== session.user.id || sub.managedInstance.purgedAt) return null;
+        if (upgrade) upgradeEnd = sub.expiresAt;
         if (sub.status === 'ACTIVE') credit = sub.plan;
         const pending = await tx.invoice.findFirst({
           where: {
@@ -418,7 +429,13 @@ app.post<{ Body: { plan?: string; subscriptionId?: string; upgrade?: boolean; id
       const free = await freeCapacity(tx).catch(() => null);
       if (!free) return 'offline';
       if (!fits(free, plan, credit)) return 'full';
-      const dueAt = new Date(Date.now() + 30 * 60_000);
+      const now = new Date();
+      const quote = upgradeEnd && upgradeQuote(plan, upgradeEnd, now);
+      if (upgrade && (!quote || (request.body?.quotedAmountIDR !== undefined &&
+          request.body.quotedAmountIDR !== quote.amountIDR))) return 'changed';
+      const amountIDR = quote?.amountIDR ?? plan.priceIDR;
+      const dueAt = new Date(Math.min(now.getTime() + 30 * 60_000, upgradeEnd?.getTime() ?? Infinity));
+      if (dueAt.getTime() - now.getTime() < 60_000) return 'changed';
       const order = await tx.order.create({
         data: {
           userId: session.user.id,
@@ -426,10 +443,10 @@ app.post<{ Body: { plan?: string; subscriptionId?: string; upgrade?: boolean; id
           type, reservedUntil: dueAt,
           subscriptionId: renewalId,
           status: 'PENDING',
-          amountIDR: plan.priceIDR,
+          amountIDR,
           purchasedCpuMilli: plan.cpuMilli,
           purchasedMemoryMiB: plan.memoryMiB,
-          purchasedDurationDays: plan.durationDays,
+          purchasedDurationDays: upgrade ? 0 : plan.durationDays,
           idempotencyKey,
         },
       });
@@ -438,7 +455,7 @@ app.post<{ Body: { plan?: string; subscriptionId?: string; upgrade?: boolean; id
           number: formatInvoiceNumber(),
           userId: session.user.id,
           orderId: order.id,
-          amountIDR: plan.priceIDR,
+          amountIDR,
           status: 'PENDING',
           dueAt,
         },
@@ -450,6 +467,7 @@ app.post<{ Body: { plan?: string; subscriptionId?: string; upgrade?: boolean; id
     }, { timeout: 40_000 });
 
     if (!created) return reply.code(409).send({ error: 'Pesanan tidak valid atau masih ada invoice untuk bot ini.' });
+    if (created === 'changed') return reply.code(409).send({ error: 'Harga berubah atau masa aktif hampir habis. Periksa kembali paket sebelum membayar.' });
     if (created === 'offline') return reply.code(503).send({ error: 'Kapasitas node belum dapat diperiksa. Coba lagi nanti.' });
     if (created === 'full') return reply.code(409).send({ error: 'Kapasitas node tidak cukup. Belum ada tagihan baru.' });
     const url = await checkoutUrl(created.invoice).catch(() => null);
