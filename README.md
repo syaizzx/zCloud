@@ -1,5 +1,12 @@
 # zCloud
 
+> [!WARNING]
+> **zCloud masih dalam tahap uji coba dan belum direkomendasikan untuk produksi.**
+> Gunakan VPS khusus tanpa layanan penting lain, data uji, dan nomor WhatsApp khusus. Untuk pembayaran, gunakan Midtrans Sandbox.
+>
+> Agent memiliki akses penuh ke Docker socket. Jika penyerang menguasai agent, ia berpotensi menguasai seluruh VPS.
+> Pemulihan ke VPS lain dan penyambungan kembali sesi WhatsApp asli setelah restore belum diuji. Simpan backup di luar VPS dan ikuti [panduan pemulihan](infra/restore.md).
+
 zCloud menyediakan panel web untuk menjalankan bot WhatsApp. Operator memasang proyek bot, lalu pelanggan mengelola instance dan menghubungkan nomor WhatsApp miliknya dari web.
 
 **Bot bawaan hanya contoh FAQ.** Setelah pairing, kirim `faq` atau `/faq` dari nomor lain lewat chat pribadi. Bot membalas “Halo! Ini bot FAQ uji zCloud.” Pesan lain dan pesan grup diabaikan. Untuk fitur lain, [pasang proyek bot sendiri](#pasang-proyek-bot).
