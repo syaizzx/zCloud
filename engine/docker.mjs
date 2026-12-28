@@ -100,7 +100,7 @@ function assertOwned(kind, name, node, row) {
 
 export function configureDisk(action, volume, row) {
   const root = process.env.ZCLOUD_XFS_STORAGE_DIR;
-  if (!root || !/^\/[-a-zA-Z0-9_.\/]+$/.test(root) || root.split('/').some(part => part === '..')) {
+  if (!root || !/^\/[-a-zA-Z0-9_./]+$/.test(root) || root.split('/').some(part => part === '..')) {
     throw new Error('Direktori kuota XFS belum dikonfigurasi.');
   }
   docker(['run', '--rm', '--network', 'none', '--cap-drop', 'ALL',

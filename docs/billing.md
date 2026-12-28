@@ -16,7 +16,13 @@ Untuk pembayaran online, ikuti [pengaturan Midtrans](../infra/security.md#pembay
 
 Dashboard dan Billing mencatat jenis transaksi serta waktu pembayaran dalam WIB. Batas bayar menunjukkan waktu terakhir pembayaran invoice. Masa aktif setelah transaksi disimpan saat aktivasi berhasil. Invoice lama yang belum menyimpan tanggal ini tetap menampilkan durasi yang dibeli jika tersedia. Lihat tanggal berakhir terkini di langganan.
 
+## Notifikasi pelanggan
+
+Dashboard dan Billing menampilkan pengingat sejak 72 jam sebelum masa aktif berakhir, status aktivasi, pembayaran, upgrade, perpanjangan, dan refund. Waktu ditampilkan dalam WIB. Notifikasi diperbarui saat halaman terbuka. Pencatatan refund oleh operator tidak mengonfirmasi dana sudah diterima pelanggan.
+
 ## Jika checkout bermasalah
+
+Jika Snap belum terbuka, tunggu 15 detik lalu coba lagi dari invoice yang sama. Sistem menggunakan kembali URL yang sudah tersimpan. Jika URL gagal disimpan, percobaan berikutnya dapat menggunakan ID transaksi Midtrans baru untuk invoice yang sama. Jangan membuat pesanan kedua.
 
 Invoice baru menahan kapasitas CPU dan RAM hingga 30 menit. Batas bayar upgrade tidak melewati akhir masa aktif. Upgrade bot aktif hanya memerlukan selisih kapasitas. Invoice yang sudah dibayar tetap menahan kapasitas selama proses aktivasi. Jika agent sementara tidak tersedia, sistem mencoba kembali setiap 15 detik dengan identitas bot yang sama. Setelah 10 kegagalan, operator perlu meninjau aktivasi. Cek status invoice sebelum memesan ulang.
 

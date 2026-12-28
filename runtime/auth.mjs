@@ -1,5 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
-import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
+import { setImmediate } from 'node:timers/promises';
+import { readFileSync, renameSync, rmSync } from 'node:fs';
 import { BufferJSON, initAuthCreds, proto } from '@itsukichan/baileys';
 
 const path = '/state/whatsapp-session.enc';
@@ -27,20 +29,39 @@ export function removeAuth() {
   rmSync(`${path}.tmp`, { force: true });
 }
 
+// All sessions share the temporary path. A discarded writer must finish
+// before a new pairing can publish its snapshot.
+let writer = Promise.resolve();
+
 export function authSession(restore = false) {
   const stored = restore ? read() : null;
   if (restore && !stored) return null;
   const data = stored ?? { creds: initAuthCreds(), keys: {} };
   let persistent = restore;
 
+  let pending;
   function save() {
+    if (!persistent) return Promise.resolve();
+    if (pending) return pending;
+    pending = writer.then(async () => {
+      await setImmediate();
+      pending = undefined;
+      await flush();
+    });
+    writer = pending.catch(() => {});
+    return pending;
+  }
+
+  async function flush() {
     if (!persistent) return;
     const iv = randomBytes(12);
     const cipher = createCipheriv(algorithm, key, iv);
     const body = Buffer.concat([cipher.update(JSON.stringify(data, BufferJSON.replacer)), cipher.final()]);
-    writeFileSync(`${path}.tmp`, Buffer.concat([Buffer.from([1]), iv, cipher.getAuthTag(), body]), {
+    await writeFile(`${path}.tmp`, Buffer.concat([Buffer.from([1]), iv, cipher.getAuthTag(), body]), {
       mode: 0o600, flush: true,
     });
+    // No await between the final check and the atomic rename.
+    if (!persistent) return rmSync(`${path}.tmp`, { force: true });
     renameSync(`${path}.tmp`, path);
   }
 
@@ -66,12 +87,12 @@ export function authSession(restore = false) {
               else Object.defineProperty(group, id, { value, writable: true, enumerable: true, configurable: true });
             }
           }
-          save();
+          await save();
         },
       },
     },
-    update(update) { Object.assign(data.creds, update); save(); },
-    persist() { persistent = true; save(); },
+    update(update) { Object.assign(data.creds, update); return save(); },
+    persist() { persistent = true; return save(); },
     discard() { persistent = false; },
   };
 }

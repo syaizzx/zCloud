@@ -4,6 +4,7 @@ Manifest [package.json](package.json) menetapkan Node.js `>=22`. Gunakan Node.js
 
 ```bash
 pnpm install --frozen-lockfile
+pnpm lint
 pnpm build
 pnpm typecheck
 pnpm test
@@ -19,6 +20,17 @@ pnpm test
 ```
 
 Lifecycle API memakai PostgreSQL nyata, tetapi agent WhatsApp dan endpoint Midtrans/OAuth memakai fixture lokal. Hasilnya menguji logika integrasi, callback, otorisasi, retry, dan idempotensi tanpa menghubungi provider atau nomor WhatsApp sungguhan. Test storage memakai direktori sementara. CI menjalankan build dan test dengan PostgreSQL 16, serta test kuota project XFS pada runner Linux disposable dengan Docker. Test GitHub Actions tidak memasang atau mengubah deployment pelanggan.
+
+## Regresi sesi WhatsApp
+
+Jalankan dari root repositori. Tes ini membuat sesi sintetis pada tmpfs, menghitung penulisan selama 100 perubahan serentak, memuat ulang sesi, lalu memastikan pembatalan tidak mengembalikan sesi yang sudah dihapus.
+
+```bash
+docker build -f runtime/Dockerfile.whatsapp -t zcloud-session-qa .
+docker run --rm --network none --tmpfs /state:uid=1000,gid=1000,mode=0700 \
+  --mount "type=bind,src=$PWD/test,dst=/app/test,readonly" \
+  -e ZCLOUD_QA_TMPFS=yes zcloud-session-qa node /app/test/fixtures/session-storage.mjs
+```
 
 ## Reset instalasi uji
 

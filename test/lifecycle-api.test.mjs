@@ -440,11 +440,25 @@ test('registration, operator security, upgrades, last-slot race, payment retries
       await prisma.$disconnect();
     `], { env });
     assert.equal((await db.payment.findFirstOrThrow({ where: { invoiceId: snap.invoice.id } })).status, 'EXPIRED');
+    // Snap succeeds but PostgreSQL refuses publication of its URL.
+    await db.$executeRawUnsafe('ALTER TABLE payments ADD CONSTRAINT qa_fail_url CHECK ("checkoutUrl" IS NULL) NOT VALID');
     const nextSnap = await (await order({ plan: 'medium' }, stranger)).json();
-    assert.ok(nextSnap.checkoutUrl);
+    await db.$executeRawUnsafe('ALTER TABLE payments DROP CONSTRAINT qa_fail_url');
+    assert.equal(nextSnap.checkoutUrl, null);
+    const retryCheckout = () => post('/api/billing/invoices/' + nextSnap.invoice.id + '/checkout', {}, stranger);
+    const attempt = await db.payment.findFirstOrThrow({ where: { invoiceId: nextSnap.invoice.id } });
+    assert.equal(attempt.checkoutUrl, null);
+    await db.payment.update({ where: { id: attempt.id }, data: { checkoutStartedAt: new Date(0) } });
+    const recovered = await (await retryCheckout()).json();
+    assert.ok(recovered.checkoutUrl?.startsWith('https://app.sandbox.midtrans.com/'));
+    assert.equal((await (await retryCheckout()).json()).checkoutUrl, recovered.checkoutUrl);
+    assert.equal(await db.payment.count({ where: { invoiceId: nextSnap.invoice.id } }), 1);
+    const replacement = await db.payment.findUniqueOrThrow({ where: { id: attempt.id } });
+    assert.notEqual(replacement.externalId, attempt.externalId);
+    const recoveredInvoice = { ...nextSnap.invoice, number: replacement.externalId };
     assert.equal((await notify(snap.invoice)).status, 200);
     assert.equal((await db.order.findUniqueOrThrow({ where: { id: snap.order.id } })).status, 'REFUND_PENDING');
-    const duplicates = await Promise.all([notify(nextSnap.invoice), notify(nextSnap.invoice)]);
+    const duplicates = await Promise.all([notify(recoveredInvoice), notify(recoveredInvoice)]);
     assert.deepEqual(duplicates.map(response => response.status), [200, 200]);
     await fulfilled(nextSnap.invoice.id);
     assert.equal(await db.payment.count({ where: { invoiceId: nextSnap.invoice.id, status: 'SETTLED' } }), 1);
@@ -512,10 +526,18 @@ test('registration, operator security, upgrades, last-slot race, payment retries
     assert.equal(new URL((await overridden.json()).url).searchParams.get('client_id'), 'panel-github-fixture');
     assert.equal((await db.auditLog.count({ where: { actorId: configAdmin.id, action: 'auth.integration.save' } })), 2);
 
+    assert.equal((await post('/api/billing/orders', { plan: 'play', upgrade: 'false' }, stranger)).status, 400);
+    for (let i = 0; i <= 10; i++) {
+      const response = await post('/api/auth/login', {
+        email: i % 2 ? 'Limit@example.test' : 'limit@example.test', password: 'fixture',
+      }, undefined, '192.0.2.' + (100 + i));
+      assert.equal(response.status, i < 10 ? 401 : 429);
+    }
+
     disk = 0;
     const deferredResponse = await order({ plan: 'play' }, stranger);
     assert.equal(deferredResponse.status, 201);
-    const deferredTrial = await deferredResponse.json();
+    assert.equal((await deferredResponse.json()).type, 'trial');
     const strangerUser = await db.user.findUniqueOrThrow({ where: { email: 'other@example.test' } });
     assert.equal((await db.trialClaim.findUniqueOrThrow({ where: { userId: strangerUser.id } })).status, 'PENDING');
     disk = 1024;

@@ -21,6 +21,7 @@ export type BillingOverview = {
     activeUntil?: string | null;
     paidAt?: string | null;
     refundedAt?: string | null;
+    cancelledAt?: string | null;
     provisioningIssue?: string | null;
     subscription?: { managedInstance: { id: string; purgedAt: string | null } | null } | null;
     order?: { status: string; type?: string; purchasedDurationDays?: number | null; plan?: { name: string } };

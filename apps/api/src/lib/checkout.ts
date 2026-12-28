@@ -1,8 +1,8 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { randomUUID, createHash, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { prisma } from '@zcloud/database';
 import { queueRefund } from './provisioning.js';
-import { fits, freeCapacity, lockCapacity } from './capacity.js';
+import { capacitySnapshot, fits, freeCapacity, lockCapacity } from './capacity.js';
 
 import { readMidtrans } from './integration-settings.js';
 
@@ -23,7 +23,10 @@ async function midtrans(key: string, host: string, path: string, body?: object) 
 
 export async function checkoutUrl(invoice: { id: string; number: string; amountIDR: number; status: string; dueAt: Date }) {
   if (invoice.status !== 'PENDING' || invoice.dueAt <= new Date()) return null;
-  return prisma.$transaction(async tx => {
+  if (!await checkoutEnabled()) return null;
+  const snapshot = await capacitySnapshot();
+  const claim = await prisma.$transaction(async tx => {
+    await lockCapacity(tx);
     await tx.$queryRaw`SELECT pg_advisory_xact_lock_shared(560081, 4)::text`;
     const config = await readMidtrans(tx);
     if (!config) return null;
@@ -36,33 +39,45 @@ export async function checkoutUrl(invoice: { id: string; number: string; amountI
     const sub = order.subscription;
     if (order.type !== 'NEW' && (!sub?.managedInstance || sub.managedInstance.purgedAt ||
         !['ACTIVE', 'EXPIRED'].includes(sub.status))) return null;
-    const free = await freeCapacity(tx, invoice.id);
-    if (!fits(free, { cpuMilli: order.purchasedCpuMilli ?? order.plan.cpuMilli,
+    const free = await freeCapacity(tx, snapshot, invoice.id);
+    if (!free || !fits(free, { cpuMilli: order.purchasedCpuMilli ?? order.plan.cpuMilli,
       memoryMiB: order.purchasedMemoryMiB ?? order.plan.memoryMiB, storageMiB: order.plan.storageMiB },
       sub?.status === 'ACTIVE' ? sub.plan : sub ? { cpuMilli: 0, memoryMiB: 0, storageMiB: sub.plan.storageMiB } : undefined)) return null;
-    const existing = await tx.payment.findUnique({
-      where: { provider_externalId: { provider: 'midtrans', externalId: invoice.number } },
-    });
-    if (existing) return existing.status === 'PENDING' ? existing.checkoutUrl : null;
+    const existing = await tx.payment.findFirst({ where: { invoiceId: fresh.id, provider: 'midtrans' } });
+    if (existing) {
+      if (existing.status !== 'PENDING') return null;
+      if (existing.checkoutUrl) return existing.checkoutUrl;
+      if (!existing.checkoutStartedAt || Date.now() - existing.checkoutStartedAt.getTime() < 15_000) return null;
+    }
     const seconds = Math.floor((fresh.dueAt.getTime() - Date.now()) / 1000);
     if (seconds < 60) return null;
 
-    const origin = process.env.ZCLOUD_AUTH_ORIGIN;
-    const snap = await midtrans(config.serverKey, checkoutHost, '/snap/v1/transactions', {
-      expiry: { unit: 'minutes', duration: Math.floor(seconds / 60) },
-      transaction_details: { order_id: invoice.number, gross_amount: invoice.amountIDR },
-      ...(origin?.startsWith('https://') ? { callbacks: { finish: new URL('/billing', origin).href } } : {}),
-    });
-    if (typeof snap.redirect_url !== 'string') throw new Error('URL checkout Midtrans kosong.');
-    const url = new URL(snap.redirect_url);
-    if (url.origin !== `https://${checkoutHost}`) throw new Error('URL checkout Midtrans tidak valid.');
-    const payment = await tx.payment.upsert({
-      where: { provider_externalId: { provider: 'midtrans', externalId: invoice.number } },
-      update: {},
-      create: { invoiceId: invoice.id, provider: 'midtrans', externalId: invoice.number, amountIDR: invoice.amountIDR, checkoutUrl: url.href },
-    });
-    return payment.status === 'PENDING' ? payment.checkoutUrl : null;
-  }, { timeout: 45000 });
+    // Only an unpublished attempt can be replaced. Fence late responses by externalId.
+    const checkoutStartedAt = new Date();
+    const payment = existing
+      ? await tx.payment.update({ where: { id: existing.id, checkoutUrl: null, status: 'PENDING' },
+          data: { externalId: randomUUID(), checkoutStartedAt } })
+      : await tx.payment.create({ data: { invoiceId: fresh.id, provider: 'midtrans',
+          externalId: fresh.number, amountIDR: fresh.amountIDR, checkoutStartedAt } });
+    return { config, checkoutHost, payment, seconds };
+  });
+  if (!claim || typeof claim === 'string') return claim;
+  const { config, checkoutHost, payment, seconds } = claim;
+  const origin = process.env.ZCLOUD_AUTH_ORIGIN;
+  const snap = await midtrans(config.serverKey, checkoutHost, '/snap/v1/transactions', {
+    expiry: { unit: 'minutes', duration: Math.floor(seconds / 60) },
+    transaction_details: { order_id: payment.externalId, gross_amount: payment.amountIDR },
+    ...(origin?.startsWith('https://') ? { callbacks: { finish: new URL('/billing', origin).href } } : {}),
+  });
+  if (typeof snap.redirect_url !== 'string') throw new Error('URL checkout Midtrans kosong.');
+  const url = new URL(snap.redirect_url);
+  if (url.origin !== `https://${checkoutHost}`) throw new Error('URL checkout Midtrans tidak valid.');
+  const saved = await prisma.payment.updateMany({
+    where: { id: payment.id, externalId: payment.externalId, status: 'PENDING', checkoutUrl: null,
+      invoice: { status: 'PENDING', dueAt: { gt: new Date() }, order: { status: 'PENDING' } } },
+    data: { checkoutUrl: url.href, checkoutStartedAt: null },
+  });
+  return saved.count ? url.href : null;
 }
 
 function matchesAmount(value: unknown, expected: number) {
@@ -76,12 +91,12 @@ type PendingPayment = {
 
 // Expiry is local to the reservation. A later verified settlement still needs
 // accounting and must not consume capacity released to another buyer.
-export async function closeUnpaid(paymentId: string, expired: boolean) {
+export async function closeUnpaid(paymentId: string, expired: boolean, externalId?: string) {
   return prisma.$transaction(async tx => {
     await lockCapacity(tx);
     const now = new Date();
     const payment = await tx.payment.findUnique({ where: { id: paymentId }, include: { invoice: true } });
-    if (!payment || payment.provider !== 'midtrans' || payment.status !== 'PENDING' || payment.invoice.status !== 'PENDING') return;
+    if (!payment || (externalId && externalId !== payment.externalId) || payment.provider !== 'midtrans' || payment.status !== 'PENDING' || payment.invoice.status !== 'PENDING') return;
     await tx.payment.update({ where: { id: paymentId }, data: { status: expired ? 'EXPIRED' : 'FAILED' } });
     await tx.invoice.update({ where: { id: payment.invoiceId }, data: expired
       ? { status: 'EXPIRED', expiredAt: now } : { status: 'CANCELLED', cancelledAt: now } });
@@ -103,14 +118,14 @@ async function verifyPayment(payment: PendingPayment, config: { serverKey: strin
   if (!paid) {
     const status = verified.transaction_status;
     if (status === 'expire' || status === 'deny' || status === 'cancel' || status === 'failure') {
-      await closeUnpaid(payment.id, status === 'expire');
+      await closeUnpaid(payment.id, status === 'expire', payment.externalId);
     }
     return false;
   }
   const paidAt = new Date();
   const changed = await prisma.$transaction(async tx => {
     await lockCapacity(tx);
-    const settled = await tx.payment.updateMany({ where: { id: payment.id, status: { in: ['PENDING', 'EXPIRED', 'FAILED'] } }, data: { status: 'SETTLED', paidAt } });
+    const settled = await tx.payment.updateMany({ where: { id: payment.id, externalId: payment.externalId, status: { in: ['PENDING', 'EXPIRED', 'FAILED'] } }, data: { status: 'SETTLED', paidAt } });
     if (!settled.count) return false;
     const invoice = await tx.invoice.findUniqueOrThrow({ where: { id: payment.invoiceId } });
     await tx.invoice.update({ where: { id: payment.invoiceId }, data: { status: 'PAID', paidAt } });

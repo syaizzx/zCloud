@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Check } from 'lucide-react';
 import { InvoicePlan, InvoiceTime } from '@/components/invoice-details';
+import { BillingNotices } from '@/components/billing-notices';
 import { AppShell } from '@/components/app-shell';
 import { StatusBadge } from '@/components/status-badge';
 import { type PlanItem, formatCpu, formatDate, formatIDR, formatRam } from '@/lib/format';
@@ -135,6 +136,8 @@ export default function BillingPage() {
       </div>
 
       {loadError && <p role="alert" className="mb-4 text-sm text-rose-700">{loadError}</p>}
+      <BillingNotices overview={overview} />
+
       {notice && (
         <div
           role="status"

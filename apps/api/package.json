@@ -16,11 +16,13 @@
     "ipaddr.js": "2.5.0",
     "nodemailer": "^11.1.0",
     "oauth4webapi": "^3.8.9",
-    "otpauth": "^9.6.0"
+    "otpauth": "^9.6.0",
+    "pg": "8.16.3"
   },
   "devDependencies": {
     "@types/node": "22.13.10",
     "@types/nodemailer": "^8.0.2",
+    "@types/pg": "8.15.5",
     "tsx": "4.19.3",
     "typescript": "5.8.2"
   }

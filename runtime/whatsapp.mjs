@@ -6,8 +6,25 @@ const { onMessage } = await import('../bot/index.mjs');
 
 const controlPath = '/tmp/zcloud-control.sock';
 const dataDir = '/state/bot';
-const logger = { level: 'silent', child: () => logger };
-for (const method of ['trace', 'debug', 'info', 'warn', 'error', 'fatal']) logger[method] = () => {};
+// Never forward arbitrary provider payloads, messages, JIDs or credentials.
+function diagnostic(error) {
+  const kind = [TypeError, RangeError, SyntaxError, ReferenceError].find(type => error instanceof type)?.name ?? 'Error';
+  const code = error?.code;
+  const status = error?.output?.statusCode;
+  const frame = typeof error?.stack === 'string' && error.stack.match(/\n +at [^\n]*?\/bot\/[\w./-]+:(\d+):(\d+)/);
+  return {
+    kind,
+    code: ['ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'ENOENT', 'ENOSPC', 'EACCES'].includes(code) ? code : undefined,
+    status: Number.isInteger(status) && status >= 100 && status <= 599 ? status : undefined,
+    location: frame ? 'bot:' + frame[1] + ':' + frame[2] : undefined,
+  };
+}
+
+const logger = { level: 'warn', child: () => logger };
+for (const method of ['trace', 'debug', 'info']) logger[method] = () => {};
+for (const method of ['warn', 'error', 'fatal']) {
+  logger[method] = value => console.warn('Baileys', method, diagnostic(value?.err ?? value?.error ?? value));
+}
 const qrTtl = 30_000;
 const qrAttemptTtl = 120_000;
 const codeRequestTtl = 45_000;
@@ -94,8 +111,7 @@ function connect(auth, pending) {
   connection = current;
   socket.ev.on('creds.update', update => {
     if (connection !== current) return;
-    try { auth.update(update); }
-    catch { failStorage(); }
+    void auth.update(update).catch(failStorage);
   });
   socket.ev.on('connection.update', async update => {
     if (connection !== current) return;
@@ -128,8 +144,9 @@ function connect(auth, pending) {
     }
     if (connection !== current) return;
     if (update.connection === 'open') {
-      try { auth.persist(); }
+      try { await auth.persist(); }
       catch { failStorage(); }
+      if (connection !== current) return;
       retries = 0;
       lastDisconnectCode = undefined;
       pairingFailure = undefined;
@@ -166,7 +183,7 @@ function connect(auth, pending) {
       const text = message.message?.conversation ?? message.message?.extendedTextMessage?.text;
       const reply = content => socket.sendMessage(jid, typeof content === 'string' ? { text: content } : content);
       try { await onMessage({ message, jid, text, reply, socket, dataDir }); }
-      catch { console.error('Bot: gagal memproses pesan.'); }
+      catch (error) { console.error('Bot: gagal memproses pesan.', diagnostic(error)); }
     }
   });
 }

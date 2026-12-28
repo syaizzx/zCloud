@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowUpRight, CreditCard, Layers3, Server, Timer } from 'lucide-react';
 import { InvoicePlan, InvoiceTime } from '@/components/invoice-details';
+import { BillingNotices } from '@/components/billing-notices';
 import { AppShell } from '@/components/app-shell';
 import { StatusBadge } from '@/components/status-badge';
 import { formatCpu, formatDate, formatIDR, formatRam } from '@/lib/format';
@@ -50,6 +51,8 @@ export default function DashboardPage() {
         </div>
         <Link href="/billing" className="zc-btn zc-btn-primary">Pilih Paket <ArrowUpRight size={16} /></Link>
       </header>
+
+      <BillingNotices overview={data} dashboard />
 
       {error && (
         <div className="mb-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">

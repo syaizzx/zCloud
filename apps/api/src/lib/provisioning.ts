@@ -1,4 +1,5 @@
-import { fits, freeCapacity, lockCapacity } from './capacity.js';
+import pg from 'pg';
+import { allocationChanged, capacitySnapshot, fits, freeCapacity, lockCapacity } from './capacity.js';
 import { createHash } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { prisma, type Prisma } from '@zcloud/database';
@@ -15,7 +16,21 @@ function failureData(attempts: number, issue: string) {
   return { provisioningAttempts: next, provisioningIssue: next >= maxAttempts ? 'review:' + issue : issue };
 }
 
-const agentTransaction = { timeout: 40_000 };
+// A dedicated session serializes workers across API replicas, without holding
+// a transaction or a lock used by checkout while Docker is busy.
+async function runWorker(work: (signal: AbortSignal) => Promise<void>) {
+  const client = new pg.Client({ connectionString: process.env.DATABASE_URL, connectionTimeoutMillis: 5000 });
+  const lease = new AbortController();
+  client.on('error', () => lease.abort());
+  client.on('end', () => lease.abort());
+  try {
+    await client.connect();
+    const result = await client.query('SELECT pg_try_advisory_lock(560083, 1) AS acquired');
+    if (result.rows[0].acquired) await work(lease.signal);
+  } finally {
+    await client.end();
+  }
+}
 
 export async function queueRefund(tx: Prisma.TransactionClient, orderId: string, invoiceId: string, reason: string) {
   const pending = await tx.order.updateMany({
@@ -65,7 +80,7 @@ async function provisionInstance(id: string, plan: string, cpu: number, memory: 
 
 export function startProvisioning(app: FastifyInstance) {
   let active: Promise<void> | undefined;
-  async function archiveExpired() {
+  async function archiveExpired(signal: AbortSignal) {
     const expired = await prisma.managedInstance.findMany({
       where: { purgedAt: null, subscription: {
         OR: [{ status: 'ACTIVE', expiresAt: { lte: new Date() } }, { status: 'EXPIRED', suspendedAt: null }],
@@ -73,19 +88,21 @@ export function startProvisioning(app: FastifyInstance) {
       take: 10,
     });
     for (const item of expired) {
+      signal.throwIfAborted();
       try {
+        let missing = false;
+        try { await agent('park', item); }
+        catch (error) {
+          if (!missingEngine(error)) throw error;
+          missing = true;
+        }
         await prisma.$transaction(async tx => {
+          signal.throwIfAborted();
           await lockCapacity(tx);
           const sub = await lockSubscription(tx, item.subscriptionId!);
           const now = new Date();
           if (!sub || !sub.expiresAt || sub.expiresAt > now ||
               (sub.status !== 'ACTIVE' && (sub.status !== 'EXPIRED' || sub.suspendedAt))) return;
-          let missing = false;
-          try { await agent('park', item); }
-          catch (error) {
-            if (!missingEngine(error)) throw error;
-            missing = true;
-          }
           await tx.subscription.update({
             where: { id: sub.id }, data: { status: missing ? 'TERMINATED' : 'EXPIRED', suspendedAt: now },
           });
@@ -93,22 +110,23 @@ export function startProvisioning(app: FastifyInstance) {
             where: { subscriptionId: sub.id, status: 'ACTIVE' }, data: { status: 'EXPIRED' },
           });
           if (missing) await tx.managedInstance.update({ where: { id: item.id }, data: { purgedAt: now } });
-        }, agentTransaction);
+        });
       } catch {
         app.log.warn({ instanceId: item.id }, 'Gagal mengarsipkan instance kedaluwarsa.');
       }
     }
   }
 
-  async function renewPaid() {
+  async function renewPaid(signal: AbortSignal) {
     const queue = await prisma.invoice.findMany({
       where: { status: 'PAID', subscriptionId: null, provisioningAttempts: { lt: maxAttempts }, order: { type: { in: ['RENEWAL', 'UPGRADE'] }, status: 'PAID' } },
       include: { order: { include: { plan: true } } }, orderBy: { updatedAt: 'asc' }, take: 5,
     });
     for (const invoice of queue) {
+      signal.throwIfAborted();
       const { order } = invoice;
       try {
-        await prisma.$transaction(async tx => {
+        const prepared = await prisma.$transaction(async tx => {
           const subscription = order.subscriptionId ? await lockSubscription(tx, order.subscriptionId) : null;
           const current = await tx.invoice.findUnique({ where: { id: invoice.id }, include: { order: true } });
           if (!current || current.subscriptionId || current.status !== 'PAID' || current.order.status !== 'PAID') return;
@@ -130,25 +148,39 @@ export function startProvisioning(app: FastifyInstance) {
             await queueRefund(tx, order.id, invoice.id, 'Paket asal sudah berubah.');
             return;
           }
-          try {
-            if (upgrade) {
-              const cpu = order.purchasedCpuMilli ?? order.plan.cpuMilli;
-              const memory = order.purchasedMemoryMiB ?? order.plan.memoryMiB;
-              const updated = await agent<{ identity: string; cpu_milli: number; memory_mib: number }>('upgrade',
-                subscription.managedInstance, { plan: order.plan.slug, cpu, memory, storage: order.plan.storageMiB });
-              if (updated.identity !== subscription.managedInstance.engineIdentity ||
-                  updated.cpu_milli !== cpu || updated.memory_mib !== memory) throw new ProvisioningIssue('runtime');
-            } else if (subscription.status === 'EXPIRED' || !subscription.expiresAt || subscription.expiresAt <= now) {
-              await agent('resume', subscription.managedInstance);
-            }
-          } catch (error) {
-            if (!missingEngine(error) && issueOf(error) !== 'capacity') throw error;
-            await queueRefund(tx, order.id, invoice.id, missingEngine(error) ? 'Instance sudah tidak tersedia.' : 'Kapasitas node habis.');
-            return;
+          return { subscription, managedInstance: subscription.managedInstance, now, upgrade, prorated };
+        });
+        if (!prepared) continue;
+        const { subscription, managedInstance, now, upgrade, prorated } = prepared;
+        try {
+          if (upgrade) {
+            const cpu = order.purchasedCpuMilli ?? order.plan.cpuMilli;
+            const memory = order.purchasedMemoryMiB ?? order.plan.memoryMiB;
+            const updated = await agent<{ identity: string; cpu_milli: number; memory_mib: number }>('upgrade',
+              managedInstance, { plan: order.plan.slug, cpu, memory, storage: order.plan.storageMiB });
+            if (updated.identity !== managedInstance.engineIdentity ||
+                updated.cpu_milli !== cpu || updated.memory_mib !== memory) throw new ProvisioningIssue('runtime');
+          } else if (subscription.status === 'EXPIRED' || !subscription.expiresAt || subscription.expiresAt <= now) {
+            await agent('resume', managedInstance);
           }
+        } catch (error) {
+          if (!missingEngine(error) && issueOf(error) !== 'capacity') throw error;
+          await prisma.$transaction(tx => queueRefund(tx, order.id, invoice.id, missingEngine(error) ? 'Instance sudah tidak tersedia.' : 'Kapasitas node habis.'));
+          continue;
+        }
+        await prisma.$transaction(async tx => {
+          signal.throwIfAborted();
+          await allocationChanged(tx);
+          const latest = await lockSubscription(tx, subscription.id);
+          if (!latest || latest.planId !== subscription.planId || latest.status !== subscription.status ||
+              latest.managedInstance?.id !== managedInstance.id || latest.managedInstance.purgedAt ||
+              latest.expiresAt?.getTime() !== subscription.expiresAt?.getTime()) throw new ProvisioningIssue('runtime');
+          const current = await tx.invoice.findFirst({ where: { id: invoice.id, subscriptionId: null,
+            status: 'PAID', order: { status: 'PAID' } } });
+          if (!current) return;
           if (upgrade) {
             await tx.trialClaim.updateMany({ where: { subscriptionId: subscription.id, status: 'ACTIVE' }, data: { status: 'EXPIRED', expiresAt: now } });
-            const item = subscription.managedInstance;
+            const item = latest.managedInstance;
             const prefix = 'Bot ' + subscription.plan.name;
             if (item.name === prefix || item.name.startsWith(prefix + ' · ')) {
               await tx.managedInstance.update({ where: { id: item.id }, data: { name: 'Bot ' + order.plan.name + item.name.slice(prefix.length) } });
@@ -163,7 +195,7 @@ export function startProvisioning(app: FastifyInstance) {
             where: { id: invoice.id }, data: { subscriptionId: subscription.id, activeUntil: expiresAt, provisioningIssue: null },
           });
           await tx.auditLog.create({ data: { action: upgrade ? 'subscription.upgraded' : 'subscription.renewed', targetType: 'Invoice', targetId: invoice.id } });
-        }, agentTransaction);
+        });
       } catch (error) {
         const issue = issueOf(error);
         await prisma.invoice.updateMany({ where: { id: invoice.id, subscriptionId: null, provisioningAttempts: invoice.provisioningAttempts, order: { status: 'PAID' } }, data: failureData(invoice.provisioningAttempts, issue) });
@@ -172,7 +204,7 @@ export function startProvisioning(app: FastifyInstance) {
     }
   }
 
-  async function cleanArchived() {
+  async function cleanArchived(signal: AbortSignal) {
     if (!retentionDays) return;
     const cutoff = new Date(Date.now() - retentionDays * day);
     const candidates = await prisma.managedInstance.findMany({
@@ -182,6 +214,7 @@ export function startProvisioning(app: FastifyInstance) {
       take: 5,
     });
     for (const item of candidates) {
+      signal.throwIfAborted();
       try {
         const claimed = await prisma.$transaction(async tx => {
           const sub = await lockSubscription(tx, item.subscriptionId!);
@@ -206,7 +239,7 @@ export function startProvisioning(app: FastifyInstance) {
     }
   }
 
-  async function prepareOrders() {
+  async function prepareOrders(signal: AbortSignal) {
     const queue = await prisma.invoice.findMany({
       where: { status: 'PAID', subscriptionId: null, provisioningAttempts: { lt: maxAttempts }, order: { type: 'NEW', status: 'PAID', user: { status: 'ACTIVE' } } },
       include: { order: { include: { plan: true } } },
@@ -214,6 +247,7 @@ export function startProvisioning(app: FastifyInstance) {
       take: 5,
     });
     for (const invoice of queue) {
+      signal.throwIfAborted();
       const { order } = invoice;
       const cpu = order.purchasedCpuMilli ?? order.plan.cpuMilli;
       const memory = order.purchasedMemoryMiB ?? order.plan.memoryMiB;
@@ -222,6 +256,8 @@ export function startProvisioning(app: FastifyInstance) {
         const startsAt = new Date();
         const expiresAt = new Date(startsAt.getTime() + (order.purchasedDurationDays ?? order.plan.durationDays) * day);
         await prisma.$transaction(async tx => {
+          signal.throwIfAborted();
+          await allocationChanged(tx);
           const claimed = await tx.order.updateMany({
             where: { id: order.id, status: 'PAID', subscriptionId: null }, data: { updatedAt: startsAt },
           });
@@ -253,41 +289,45 @@ export function startProvisioning(app: FastifyInstance) {
     }
   }
 
-  async function prepareTrials() {
+  async function prepareTrials(signal: AbortSignal) {
     const queue = await prisma.trialClaim.findMany({
       where: { status: { in: ['PENDING', 'APPROVED'] }, provisioningAttempts: { lt: maxAttempts }, user: { status: 'ACTIVE' }, subscription: { status: 'PENDING' } },
       include: { subscription: { include: { plan: true } } },
       orderBy: { updatedAt: 'asc' }, take: 5,
     });
     for (const trial of queue) {
+      signal.throwIfAborted();
       const subscription = trial.subscription;
       if (!subscription) continue;
       const { plan } = subscription;
       try {
+        const snapshot = await capacitySnapshot();
         if (trial.status === 'PENDING') {
           const approved = await prisma.$transaction(async tx => {
             await lockCapacity(tx);
             const current = await tx.trialClaim.findUnique({ where: { id: trial.id }, include: { subscription: true } });
+            const free = await freeCapacity(tx, snapshot);
             if (!current || current.status !== 'PENDING' || current.subscription?.status !== 'PENDING' ||
-                !fits(await freeCapacity(tx), plan)) return current?.status === 'APPROVED';
+                !free || !fits(free, plan)) return current?.status === 'APPROVED';
             return Boolean((await tx.trialClaim.updateMany({ where: { id: trial.id, status: 'PENDING' },
               data: { status: 'APPROVED', provisioningIssue: null } })).count);
           });
           if (!approved) continue;
         }
-        const instance = await prisma.$transaction(async tx => {
-          await lockCapacity(tx);
-          // A previous attempt can already own a container while its health check starts.
+        // APPROVED holds the slot until the activation transaction commits.
+        const free = await freeCapacity(prisma, snapshot, undefined, trial.id);
+        if (!free) continue;
+        if (!fits(free, plan)) {
           const identity = createHash('sha256').update(`trial:${trial.id}`).digest('hex').slice(0, 32);
-          if (!fits(await freeCapacity(tx, undefined, trial.id), plan)) {
-            const rows = await agent<{ identity: string }[]>('list');
-            if (!rows.some(row => row.identity === identity)) throw Object.assign(new Error('capacity'), { status: 409 });
-          }
-          return provisionInstance(`trial:${trial.id}`, plan.slug, plan.cpuMilli, plan.memoryMiB, plan.storageMiB);
-        }, agentTransaction);
+          const rows = await agent<{ identity: string }[]>('list');
+          if (!rows.some(row => row.identity === identity)) throw Object.assign(new Error('capacity'), { status: 409 });
+        }
+        const instance = await provisionInstance(`trial:${trial.id}`, plan.slug, plan.cpuMilli, plan.memoryMiB, plan.storageMiB);
         const startsAt = new Date();
         const expiresAt = new Date(startsAt.getTime() + plan.durationDays * day);
         await prisma.$transaction(async tx => {
+          signal.throwIfAborted();
+          await allocationChanged(tx);
           const changed = await tx.trialClaim.updateMany({
             where: { id: trial.id, status: 'APPROVED' }, data: { status: 'ACTIVE', expiresAt, provisioningIssue: null },
           });
@@ -309,7 +349,13 @@ export function startProvisioning(app: FastifyInstance) {
   }
 
   function wake() {
-    active ??= renewPaid().then(archiveExpired).then(cleanArchived).then(prepareOrders).then(prepareTrials).catch(error => app.log.error(error, 'Rekonsiliasi provisioning gagal.'))
+    active ??= runWorker(async signal => {
+      await renewPaid(signal);
+      await archiveExpired(signal);
+      await cleanArchived(signal);
+      await prepareOrders(signal);
+      await prepareTrials(signal);
+    }).catch(error => app.log.error(error, 'Rekonsiliasi provisioning gagal.'))
       .finally(() => { active = undefined; });
   }
   const timer = setInterval(wake, 15_000);

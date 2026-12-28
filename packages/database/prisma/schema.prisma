@@ -331,6 +331,7 @@ model Payment {
   amountIDR   Int
   status      PaymentStatus @default(PENDING)
   checkoutUrl String?
+  checkoutStartedAt DateTime?
   paidAt      DateTime?
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
@@ -408,4 +409,20 @@ model ManagedInstance {
 
   @@index([ownerId])
   @@map("managed_instances")
+}
+
+model CapacityRevision {
+  id Int @id
+  revision BigInt @default(0)
+
+  @@map("capacity_revision")
+}
+
+model LoginLimit {
+  id String @id
+  attempts Int
+  expires DateTime @db.Timestamptz(3)
+
+  @@index([expires])
+  @@map("login_limits")
 }

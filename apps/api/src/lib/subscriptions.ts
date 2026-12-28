@@ -1,5 +1,5 @@
 import type { Prisma } from '@zcloud/database';
-import { fits, freeCapacity, lockCapacity } from './capacity.js';
+import { type Snapshot, fits, freeCapacity, lockCapacity } from './capacity.js';
 
 export const day = 86_400_000;
 
@@ -12,11 +12,11 @@ export async function lockSubscription(tx: Prisma.TransactionClient, id: string)
   return tx.subscription.findUnique({ where: { id }, include: { managedInstance: true, plan: true } });
 }
 
-export async function requestTrial(tx: Prisma.TransactionClient, userId: string, planId: string) {
+export async function requestTrial(tx: Prisma.TransactionClient, userId: string, planId: string, snapshot: Snapshot | null) {
   await lockCapacity(tx);
   const plan = await tx.plan.findUniqueOrThrow({ where: { id: planId } });
-  let approved = false;
-  try { approved = fits(await freeCapacity(tx), plan); } catch { /* Keep the request pending while capacity is unavailable. */ }
+  const available = snapshot && await freeCapacity(tx, snapshot);
+  const approved = available && fits(available, plan);
   const subscription = await tx.subscription.create({
     data: { userId, planId, label: 'Trial Play', status: 'PENDING' },
   });

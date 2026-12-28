@@ -2,6 +2,8 @@
 
 ## Akun
 
+Login kata sandi dibatasi 15 percobaan per IP dan 10 per email dalam 10 menit. Penghitung mencakup percobaan yang berhasil. PostgreSQL menyimpan hash pengenal agar batas berlaku lintas proses API dan setelah restart. Pembatasan OTP diterapkan terpisah.
+
 ### Aktivasi 2FA operator
 
 1. Masuk melalui halaman **Masuk** dengan email dan kata sandi operator. zCloud mengarahkan akun yang baru dibuat ke **Aktivasi 2FA Operator** di `/aktivasi-operator`.

@@ -86,5 +86,5 @@ export function formatInvoiceNumber(date = new Date()): string {
 }
 
 export function isAccountEmail(email: string) {
-  return email.length <= 254 && !/[<>(),;:"\\\[\]]/.test(email) && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+  return email.length <= 254 && !/[<>(),;:"\\[\]]/.test(email) && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }

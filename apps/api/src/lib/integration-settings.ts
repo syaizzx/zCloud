@@ -116,7 +116,7 @@ export async function readIntegrationStatus() {
 class InvalidIntegration extends Error {}
 
 function value(raw: unknown, max: number, trim = true) {
-  if (typeof raw !== 'string' || raw.length > max || /[\u0000-\u001f\u007f]/.test(raw)) {
+  if (typeof raw !== 'string' || raw.length > max || Array.from(raw).some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)) {
     throw new InvalidIntegration('Periksa kembali format pengaturan.');
   }
   return trim ? raw.trim() : raw;

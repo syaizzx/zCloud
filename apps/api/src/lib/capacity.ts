@@ -1,4 +1,4 @@
-import type { Prisma } from '@zcloud/database';
+import { prisma, type Prisma } from '@zcloud/database';
 import { agent } from './instances.js';
 
 type Resources = { cpuMilli: number; memoryMiB: number; storageMiB?: number };
@@ -14,7 +14,24 @@ export async function lockCapacity(tx: Prisma.TransactionClient) {
   await tx.$queryRaw`SELECT pg_advisory_xact_lock(560082, 1)::text`;
 }
 
-export async function freeCapacity(tx: Prisma.TransactionClient, exceptInvoice?: string, exceptTrial?: string) {
+// An activation replaces a database hold with a Docker allocation. Reject
+// snapshots spanning that handoff instead of counting the slot as free.
+export async function capacitySnapshot() {
+  const { revision } = await prisma.capacityRevision.findUniqueOrThrow({ where: { id: 1 } });
+  const { available } = await agent<{ available: { cpu_milli: number; memory_mib: number; storage_mib?: number } }>('capacity');
+  return { revision, available };
+}
+
+export type Snapshot = Awaited<ReturnType<typeof capacitySnapshot>>;
+
+export async function allocationChanged(tx: Prisma.TransactionClient) {
+  await lockCapacity(tx);
+  await tx.capacityRevision.update({ where: { id: 1 }, data: { revision: { increment: 1 } } });
+}
+
+export async function freeCapacity(tx: Prisma.TransactionClient, snapshot: Snapshot, exceptInvoice?: string, exceptTrial?: string) {
+  const { revision } = await tx.capacityRevision.findUniqueOrThrow({ where: { id: 1 } });
+  if (revision !== snapshot.revision) return null;
   const holds = await tx.invoice.findMany({
     where: { subscriptionId: null, ...(exceptInvoice && { id: { not: exceptInvoice } }),
       OR: [
@@ -26,7 +43,7 @@ export async function freeCapacity(tx: Prisma.TransactionClient, exceptInvoice?:
       subscription: { select: { status: true, plan: true } },
     } } },
   });
-  const { available } = await agent<{ available: { cpu_milli: number; memory_mib: number; storage_mib?: number } }>('capacity');
+  const { available } = snapshot;
   let cpuMilli = available.cpu_milli;
   let memoryMiB = available.memory_mib;
   let storageMiB = available.storage_mib;
