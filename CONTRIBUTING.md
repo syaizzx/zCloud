@@ -10,6 +10,8 @@ pnpm typecheck
 pnpm test
 ```
 
+Tes notifikasi email memakai OpenSSL untuk sertifikat sementara, SMTP lokal dengan TLS, agent simulasi, dan skema PostgreSQL terpisah.
+
 Sebagian test unit dan engine dapat berjalan tanpa PostgreSQL. Agar lifecycle API, checkout, webhook, race condition, dan provisioning ikut diuji, sediakan PostgreSQL khusus test lalu set `ZCLOUD_TEST_DATABASE_URL`. Test memakai schema acak untuk mengisolasi data pada setiap run dan menjalankan migrasi di schema tersebut. Schema test tertinggal di database khusus test setelah run, sehingga database itu sebaiknya hanya dipakai untuk pengujian. Jangan arahkan URL ini ke database deployment.
 
 ```bash
@@ -23,7 +25,7 @@ Lifecycle API memakai PostgreSQL nyata, tetapi agent WhatsApp dan endpoint Midtr
 
 ## Regresi sesi WhatsApp
 
-Jalankan dari root repositori. Tes ini membuat sesi sintetis pada tmpfs, menghitung penulisan selama 100 perubahan serentak, memuat ulang sesi, lalu memastikan pembatalan tidak mengembalikan sesi yang sudah dihapus.
+Job GitHub Actions `whatsapp-session` menjalankan tes ini pada push dan pull request. Untuk mengulang secara lokal, jalankan dari root repositori. Tes ini membuat sesi sintetis pada tmpfs, menghitung penulisan selama 100 perubahan serentak, memuat ulang sesi, lalu memastikan pembatalan tidak mengembalikan sesi yang sudah dihapus.
 
 ```bash
 docker build -f runtime/Dockerfile.whatsapp -t zcloud-session-qa .

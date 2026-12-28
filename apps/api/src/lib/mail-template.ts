@@ -3,8 +3,8 @@ function escapeHtml(value: string) {
     .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 }
 
-export function accountMail(title: string, intro: string, link: string, action: string, expiration: string) {
-  const note = 'Jika Anda tidak meminta ini, abaikan email ini. Jangan bagikan tautan ini kepada siapa pun.';
+export function accountMail(title: string, intro: string, link: string, action: string, expiration: string,
+  note = 'Jika Anda tidak meminta ini, abaikan email ini. Jangan bagikan tautan ini kepada siapa pun.') {
   const url = escapeHtml(link);
   return {
     text: [title, intro, action, link, expiration, note].join('\n\n'),
@@ -17,7 +17,7 @@ export function accountMail(title: string, intro: string, link: string, action: 
         <p style="font-size:14px">${escapeHtml(expiration)}</p>
         <p style="color:#475569;font-size:13px;border-top:1px solid #dce5f1;padding-top:16px">Jika tombol tidak berfungsi, salin tautan berikut ke browser Anda.<br>
           <a style="word-break:break-all;color:#1948c8" href="${url}">${url}</a></p>
-        <p style="font-size:13px;color:#475569">${note}</p>
+        <p style="font-size:13px;color:#475569">${escapeHtml(note)}</p>
       </div></body></html>`,
   };
 }

@@ -2,7 +2,7 @@
 
 ## Akun
 
-Login kata sandi dibatasi 15 percobaan per IP dan 10 per email dalam 10 menit. Penghitung mencakup percobaan yang berhasil. PostgreSQL menyimpan hash pengenal agar batas berlaku lintas proses API dan setelah restart. Pembatasan OTP diterapkan terpisah.
+Login kata sandi dibatasi 10 percobaan per pasangan email dan IP, 15 per IP, serta 60 per email lintas IP dalam 10 menit. Permintaan yang sudah ditolak oleh batas IP atau pasangan tidak memakai jatah global email. Penghitung mencakup percobaan yang berhasil. PostgreSQL menyimpan hash pengenal agar batas berlaku lintas proses API dan setelah restart. Pembatasan OTP diterapkan terpisah.
 
 ### Aktivasi 2FA operator
 
@@ -67,3 +67,7 @@ Anggaran paket adalah 90% dari ukuran filesystem. Volume yang diarsipkan tetap m
 ## Kode bot
 
 Pasang kode dan plugin yang kamu percayai. Runtime menghapus variabel kunci sesi sebelum mengimpor plugin, tetapi kode bot masih berjalan dengan hak proses dan akses data instance. Periksa plugin pihak ketiga dan hindari command chat yang mengevaluasi kode atau menjalankan shell. Gunakan daftar command yang diizinkan.
+
+## Pemantauan sesi WhatsApp
+
+Runtime tetap menyimpan snapshot terenkripsi lengkap. Pantau log `WhatsApp: beban penyimpanan sesi` pada bot dengan banyak grup. Runtime melaporkan durasi dalam milidetik, ukuran snapshot, jumlah penulisan, dan total byte sejak laporan sebelumnya. Peringatan muncul paling sering sekali per menit bila penyimpanan memerlukan setidaknya 100 ms, data terenkripsi mencapai 1 MiB, atau akumulasi penulisan mencapai 16 MiB. Log ini tidak memuat key, nomor, atau isi pesan.

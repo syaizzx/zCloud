@@ -116,7 +116,7 @@ export function registerAuthRoutes(app: FastifyInstance) {
         return reply.code(401).send({ error: 'Email atau kata sandi tidak cocok.' });
       }
 
-      if (!await allowLogin('email', email)) {
+      if (!await allowLogin('pair', JSON.stringify([email, ip])) || !await allowLogin('email', email)) {
         return reply.code(429).send({ error: 'Terlalu banyak percobaan masuk. Coba lagi nanti.' });
       }
 

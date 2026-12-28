@@ -426,3 +426,13 @@ model LoginLimit {
   @@index([expires])
   @@map("login_limits")
 }
+
+model ServiceNotice {
+  id String @id
+  firstSeen DateTime @default(now())
+  retryAt DateTime
+  sentAt DateTime?
+
+  @@index([firstSeen])
+  @@map("service_notices")
+}

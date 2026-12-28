@@ -20,6 +20,14 @@ Dashboard dan Billing mencatat jenis transaksi serta waktu pembayaran dalam WIB.
 
 Dashboard dan Billing menampilkan pengingat sejak 72 jam sebelum masa aktif berakhir, status aktivasi, pembayaran, upgrade, perpanjangan, dan refund. Waktu ditampilkan dalam WIB. Notifikasi diperbarui saat halaman terbuka. Pencatatan refund oleh operator tidak mengonfirmasi dana sudah diterima pelanggan.
 
+### Pengingat email
+
+Dengan [SMTP aktif](../infra/security.md#smtp-dan-verifikasi-pelanggan), pelanggan aktif dengan email terverifikasi menerima pengingat pada sisa 72 jam dan 24 jam. Trial hanya menerima pengingat 24 jam. Jika pemeriksaan pertama terjadi dalam 24 jam terakhir, hanya pengingat terakhir yang dikirim.
+
+API memeriksa koneksi WhatsApp setiap menit selama langganan aktif. Jika status terputus atau keluar masih terdeteksi setelah lima menit, sistem mengirim satu peringatan. Status terhubung membuka kemungkinan peringatan untuk gangguan berikutnya. Bot yang belum dipasangkan atau agent yang tidak merespons tidak memicu peringatan ini.
+
+Sistem menyimpan status pengiriman di PostgreSQL dan mencoba lagi setelah sepuluh menit jika SMTP gagal, selama kondisi masih berlaku. Jika SMTP sudah menerima email tetapi API berhenti sebelum mencatat keberhasilan, email bisa terkirim ulang.
+
 ## Jika checkout bermasalah
 
 Jika Snap belum terbuka, tunggu 15 detik lalu coba lagi dari invoice yang sama. Sistem menggunakan kembali URL yang sudah tersimpan. Jika URL gagal disimpan, percobaan berikutnya dapat menggunakan ID transaksi Midtrans baru untuk invoice yang sama. Jangan membuat pesanan kedua.

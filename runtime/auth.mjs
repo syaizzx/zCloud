@@ -40,6 +40,9 @@ export function authSession(restore = false) {
   let persistent = restore;
 
   let pending;
+  let lastReport = 0;
+  let bytesWritten = 0;
+  let writes = 0;
   function save() {
     if (!persistent) return Promise.resolve();
     if (pending) return pending;
@@ -54,6 +57,7 @@ export function authSession(restore = false) {
 
   async function flush() {
     if (!persistent) return;
+    const start = performance.now();
     const iv = randomBytes(12);
     const cipher = createCipheriv(algorithm, key, iv);
     const body = Buffer.concat([cipher.update(JSON.stringify(data, BufferJSON.replacer)), cipher.final()]);
@@ -63,6 +67,14 @@ export function authSession(restore = false) {
     // No await between the final check and the atomic rename.
     if (!persistent) return rmSync(`${path}.tmp`, { force: true });
     renameSync(`${path}.tmp`, path);
+    const elapsed = Math.round(performance.now() - start);
+    bytesWritten += body.length + 29;
+    writes++;
+    if (Date.now() - lastReport >= 60_000 && (elapsed >= 100 || body.length >= 1048576 || bytesWritten >= 16777216)) {
+      console.warn('WhatsApp: beban penyimpanan sesi', { elapsedMs: elapsed, bytes: body.length + 29, writes, bytesWritten });
+      lastReport = Date.now();
+      writes = bytesWritten = 0;
+    }
   }
 
   return {

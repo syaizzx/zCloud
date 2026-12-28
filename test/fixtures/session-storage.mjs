@@ -25,6 +25,18 @@ const restored = authSession(true);
 const data = await restored.state.keys.get('session', ['0', '99']);
 assert.equal(data[99].toString(), 'synthetic-99');
 assert.equal(data[0].toString(), 'synthetic-0');
+const warnings = [];
+const warn = console.warn;
+console.warn = (...args) => warnings.push(args);
+try {
+  await restored.state.keys.set({ session: { large: Buffer.alloc(1100000, 42) } });
+  await restored.update({ registered: true });
+} finally {
+  console.warn = warn;
+}
+assert.equal(warnings.length, 1);
+assert.deepEqual(Object.keys(warnings[0][1]).sort(), ['bytes', 'bytesWritten', 'elapsedMs', 'writes']);
+assert.ok(warnings[0][1].bytes > 1048576);
 const saving = restored.update({ registered: true });
 restored.discard();
 removeAuth();

@@ -41,6 +41,18 @@ jobs:
           bash -n backup.sh
       - run: POSTGRES_PASSWORD=fixture docker compose -f compose.yml -f compose.https.yml config --quiet
 
+  whatsapp-session:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f runtime/Dockerfile.whatsapp -t zcloud-session-qa .
+      - name: Verify encrypted session persistence without network access
+        run: |
+          docker run --rm --network none --memory 384m --tmpfs /state:uid=1000,gid=1000,mode=0700 \
+            --mount "type=bind,src=$PWD/test,dst=/app/test,readonly" \
+            -e ZCLOUD_QA_TMPFS=yes zcloud-session-qa node /app/test/fixtures/session-storage.mjs
+
   quota:
     runs-on: ubuntu-24.04
     steps:

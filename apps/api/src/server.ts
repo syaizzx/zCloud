@@ -1,3 +1,4 @@
+import { registerServiceNotices } from './lib/service-notices.js';
 import { oauthProviders, registerOAuth } from './lib/oauth.js';
 import { registerEmailVerification } from './lib/email-verification.js';
 import { registerAccountSecurity } from './lib/account-security.js';
@@ -47,6 +48,7 @@ app.setErrorHandler((error, request, reply) => {
   return reply.code(500).send({ error: 'Terjadi kesalahan pada server.' });
 });
 
+registerServiceNotices(app);
 registerAuthRoutes(app);
 registerBillingRoutes(app);
 registerOperatorRoutes(app);

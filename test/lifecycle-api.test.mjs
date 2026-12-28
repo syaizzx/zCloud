@@ -530,8 +530,17 @@ test('registration, operator security, upgrades, last-slot race, payment retries
     for (let i = 0; i <= 10; i++) {
       const response = await post('/api/auth/login', {
         email: i % 2 ? 'Limit@example.test' : 'limit@example.test', password: 'fixture',
-      }, undefined, '192.0.2.' + (100 + i));
+      }, undefined, '192.0.2.100');
       assert.equal(response.status, i < 10 ? 401 : 429);
+    }
+
+    // A saturated pair must not block a different IP. The global limit
+    // counts only requests admitted by both the IP and the pair.
+    for (let i = 0; i <= 50; i++) {
+      const response = await post('/api/auth/login', {
+        email: 'limit@example.test', password: 'fixture',
+      }, undefined, '192.0.2.' + (101 + i));
+      assert.equal(response.status, i < 50 ? 401 : 429);
     }
 
     disk = 0;
