@@ -2,7 +2,11 @@
 
 ## Akun
 
-Login kata sandi dibatasi 10 percobaan per pasangan email dan IP, 15 per IP, serta 60 per email lintas IP dalam 10 menit. Permintaan yang sudah ditolak oleh batas IP atau pasangan tidak memakai jatah global email. Penghitung mencakup percobaan yang berhasil. PostgreSQL menyimpan hash pengenal agar batas berlaku lintas proses API dan setelah restart. Pembatasan OTP diterapkan terpisah.
+Login kata sandi dibatasi 10 percobaan per pasangan email dan IP, 15 per IP, serta 60 per email lintas IP dalam 10 menit. Permintaan yang sudah ditolak oleh batas IP atau pasangan tidak memakai jatah global email. Penghitung mencakup percobaan yang berhasil. PostgreSQL menyimpan hash pengenal agar batas berlaku lintas proses API dan setelah restart. Ketika batas global operator tercapai, API mencatat peringatan tanpa alamat email. Batas global tetap dapat menunda login yang sah sampai jendela berakhir.
+
+PostgreSQL juga menyimpan batas OTP login (6 per 5 menit), keamanan akun (12 per 10 menit), dan konfirmasi tindakan operator (6 per 5 menit, termasuk persetujuan invoice manual). Kontrol instance dibatasi 12 tindakan per pengguna per menit. Penghitung publik di memori dipisahkan per fitur. Pada verifikasi email lintas browser, pengguna mendapat lima kesempatan memasukkan kata sandi per tautan. Setelah itu, permintaan konfirmasi kata sandi berikutnya membatalkan tautan.
+
+Data TOTP baru memakai subkunci HKDF khusus. API tetap dapat membaca data lama. Pertahankan kunci utama saat pembaruan. Sebelum rollback ke versi yang belum mengenal format `v2.`, periksa apakah operator sudah mengaktifkan 2FA dengan versi baru.
 
 ### Aktivasi 2FA operator
 

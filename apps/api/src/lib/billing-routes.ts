@@ -1,3 +1,4 @@
+import { allowAction } from './login-limit.js';
 import { capacitySnapshot, fits, freeCapacity, lockCapacity } from './capacity.js';
 import { lockSubscription, requestTrial, upgradeQuote } from './subscriptions.js';
 import { randomUUID } from 'node:crypto';
@@ -111,6 +112,9 @@ export function registerBillingRoutes(app: FastifyInstance) {
       const session = await getSession(request);
       if (!session) return reply.code(401).send({ error: 'Belum masuk.' });
 
+      if (!await allowAction('order', session.user.id, 20, 1)) {
+        return reply.code(429).send({ error: 'Terlalu banyak pesanan. Coba lagi dalam satu menit.' });
+      }
       const planSlug = typeof request.body?.plan === 'string' ? request.body.plan.trim().toLowerCase() : '';
       const renewalId = request.body?.subscriptionId;
       const upgrade = request.body?.upgrade === true;
@@ -156,6 +160,10 @@ export function registerBillingRoutes(app: FastifyInstance) {
               (renewalId && existing.subscriptionId !== renewalId)) return null;
           return { order: existing, invoice: existing.invoice, repeated: true };
         }
+        if (type === 'NEW' && await tx.invoice.findFirst({
+          where: { userId: session.user.id, status: 'PENDING', dueAt: { gt: new Date() },
+            order: { type: 'NEW', status: 'PENDING' } }, select: { id: true },
+        })) return 'pending';
         let credit;
         let upgradeEnd: Date | null = null;
         if (renewalId) {
@@ -218,6 +226,7 @@ export function registerBillingRoutes(app: FastifyInstance) {
       }, { timeout: 40_000 });
 
       if (!created) return reply.code(409).send({ error: 'Pesanan tidak valid atau masih ada invoice untuk bot ini.' });
+      if (created === 'pending') return reply.code(409).send({ error: 'Selesaikan invoice pembelian sebelumnya atau tunggu batas pembayarannya berakhir.' });
       if (created === 'changed') return reply.code(409).send({ error: 'Harga berubah atau masa aktif hampir habis. Periksa kembali paket sebelum membayar.' });
       if (created === 'offline') return reply.code(503).send({ error: 'Kapasitas node belum dapat diperiksa. Coba lagi nanti.' });
       if (created === 'full') return reply.code(409).send({ error: 'Kapasitas node tidak cukup. Belum ada tagihan baru.' });

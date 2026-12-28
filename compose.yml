@@ -54,6 +54,9 @@ services:
     restart: unless-stopped
     init: true
     cap_drop: [ALL]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=64m,mode=1777
     security_opt: [no-new-privileges:true]
     mem_limit: 256m
     pids_limit: 96
@@ -102,6 +105,9 @@ services:
     restart: unless-stopped
     init: true
     cap_drop: [ALL]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=64m,mode=1777
     security_opt: [no-new-privileges:true]
     mem_limit: 384m
     pids_limit: 128

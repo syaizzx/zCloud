@@ -1,4 +1,4 @@
-import { capacitySnapshot } from './capacity.js';
+import { registrationCapacity } from './capacity.js';
 import * as oauth from 'oauth4webapi';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { prisma, Prisma } from '@zcloud/database';
@@ -194,7 +194,7 @@ export function registerOAuth(app: FastifyInstance, getSession: Lookup) {
       const sessionToken = createSessionToken();
       const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
       const passwordHash = flow.intent === 'register' ? await hashPassword(createSessionToken().raw) : undefined;
-      const snapshot = flow.trial ? await capacitySnapshot().catch(() => null) : null;
+      const snapshot = flow.trial ? await registrationCapacity().catch(() => null) : null;
       const result = await prisma.$transaction(async tx => {
         const identity = await tx.oAuthIdentity.findUnique({ where: { provider_subject: { provider, subject: profile.subject } } });
         let userId = identity?.userId;

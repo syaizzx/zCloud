@@ -1,12 +1,14 @@
 import { lockCapacity } from './capacity.js';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { prisma } from '@zcloud/database';
-import { isSameOrigin } from './auth.js';
+import { allowAction } from './login-limit.js';
+import { consumeTotp, OPERATOR_SESSION_MS } from './totp.js';
+import { isSameOrigin, verifyPassword } from './auth.js';
 import { verifiedAccount } from './email-verification.js';
 import { checkoutEnabled } from './checkout.js';
 
-type SessionLookup = (request: FastifyRequest) => Promise<{ user: { id: string; role: string } } | null>;
-type Review = { Params: { resource: string; id: string }; Body: { decision?: string } };
+type SessionLookup = (request: FastifyRequest) => Promise<{ id: string; user: { id: string; role: string } } | null>;
+type Review = { Params: { resource: string; id: string }; Body: { decision?: string; password?: string; code?: string } };
 const invoiceFields = {
   id: true, number: true, amountIDR: true, provisioningIssue: true,
   user: { select: { name: true, email: true } },
@@ -59,6 +61,21 @@ export function registerOperatorReview(app: FastifyInstance, getSession: Session
     }
 
     const approve = decision === 'approve';
+    let verifiedHash: string | undefined;
+    const { password, code } = request.body;
+    if (resource === 'invoice' && approve) {
+      if (typeof password !== 'string' || !password || password.length > 128 || typeof code !== 'string' || !/^\d{6}$/.test(code)) {
+        return reply.code(400).send({ error: 'Masukkan kata sandi dan kode authenticator.' });
+      }
+      if (!await allowAction('operator-auth', session.user.id, 6, 5)) {
+        return reply.code(429).send({ error: 'Terlalu banyak percobaan. Coba lagi nanti.' });
+      }
+      const actor = await prisma.user.findUnique({ where: { id: session.user.id }, select: { passwordHash: true } });
+      if (!actor || !await verifyPassword(password, actor.passwordHash)) {
+        return reply.code(403).send({ error: 'Verifikasi operator tidak valid.' });
+      }
+      verifiedHash = actor.passwordHash;
+    }
     const changed = await prisma.$transaction(async tx => {
       if (resource === 'trial') {
         const result = await tx.trialClaim.updateMany({
@@ -72,6 +89,15 @@ export function registerOperatorReview(app: FastifyInstance, getSession: Session
           });
         }
       } else {
+        if (approve) {
+          await tx.$queryRaw`SELECT id FROM users WHERE id = ${session.user.id} FOR UPDATE`;
+          const now = new Date();
+          const actor = await tx.user.findFirst({ where: { id: session.user.id, role: 'ADMIN', status: 'ACTIVE',
+            sessions: { some: { id: session.id, revokedAt: null, expiresAt: { gt: now },
+              operatorVerifiedAt: { gt: new Date(now.getTime() - OPERATOR_SESSION_MS) } } } },
+            select: { id: true, passwordHash: true, totpSecret: true } });
+          if (!actor?.totpSecret || actor.passwordHash !== verifiedHash || !await consumeTotp(tx, actor, code)) return 'invalid';
+        }
         await lockCapacity(tx);
         const now = new Date();
         const invoice = await tx.invoice.findUnique({ where: { id }, select: { orderId: true, number: true, amountIDR: true } });
@@ -97,6 +123,7 @@ export function registerOperatorReview(app: FastifyInstance, getSession: Session
       return true;
     });
 
+    if (changed === 'invalid') return reply.code(403).send({ error: 'Verifikasi operator tidak valid.' });
     if (!changed) return reply.code(409).send({ error: 'Pengajuan sudah diproses, kedaluwarsa, atau tidak dapat ditinjau.' });
     if (approve) wakeProvisioning();
     return { ok: true };

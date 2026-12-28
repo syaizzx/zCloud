@@ -1,3 +1,4 @@
+import { checkRateLimit, getClientIp } from './auth.js';
 import { randomUUID, createHash, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { prisma } from '@zcloud/database';
@@ -184,9 +185,7 @@ export function registerCheckout(app: FastifyInstance, wakeProvisioning: () => v
   app.addHook('onClose', async () => { closed = true; clearInterval(timer); });
 
   app.post<{ Body: Record<string, unknown> }>('/api/billing/webhooks/midtrans', async (request, reply) => {
-    const config = await readMidtrans();
-    if (!config) return reply.code(404).send();
-    const key = config.serverKey;
+    if (!checkRateLimit(`midtrans-hook:${getClientIp(request)}`, 300, 60_000)) return reply.code(429).send();
     const { order_id, status_code, gross_amount, signature_key } = request.body ?? {};
     if (typeof order_id !== 'string' || !/^[A-Za-z0-9-]{1,50}$/.test(order_id) ||
         typeof status_code !== 'string' || !/^\d{3}$/.test(status_code) ||
@@ -194,6 +193,9 @@ export function registerCheckout(app: FastifyInstance, wakeProvisioning: () => v
         typeof signature_key !== 'string' || !/^[a-f0-9]{128}$/i.test(signature_key)) {
       return reply.code(400).send({ error: 'Notifikasi pembayaran tidak valid.' });
     }
+    const config = await readMidtrans();
+    if (!config) return reply.code(404).send();
+    const key = config.serverKey;
     const signature = createHash('sha512').update(order_id + status_code + gross_amount + key).digest();
     if (!timingSafeEqual(signature, Buffer.from(signature_key, 'hex'))) return reply.code(403).send();
     const payment = await prisma.payment.findUnique({

@@ -1,3 +1,4 @@
+import { allowAction } from './login-limit.js';
 import { billingActions, billingReview } from './billing-review.js';
 import { accountMail } from './mail-template.js';
 import { smtpError } from './smtp-error.js';
@@ -63,7 +64,7 @@ export function registerOperatorAuth(app: FastifyInstance, getSession: OperatorL
             (typeof customerId !== 'string' || !customerId || customerId.length > 64))) {
       return reply.code(400).send({ error: 'Lengkapi data, kata sandi, dan kode authenticator.' });
     }
-    if (!checkRateLimit(`operator-auth:${session.user.id}`, 6, 5 * 60_000)) {
+    if (!await allowAction('operator-auth', session.user.id, 6, 5)) {
       return reply.code(429).send({ error: 'Terlalu banyak percobaan. Coba lagi nanti.' });
     }
     const actor = await prisma.user.findUnique({ where: { id: session.user.id }, select: { passwordHash: true } });

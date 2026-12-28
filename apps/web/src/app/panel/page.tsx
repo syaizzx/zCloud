@@ -83,13 +83,13 @@ export default function OperatorPanel() {
   }, []);
   usePolling(loadMetrics, 30_000, Boolean(metrics));
 
-  async function decide(resource: 'trial' | 'invoice', id: string, decision: 'approve' | 'reject') {
+  async function decide(resource: 'trial' | 'invoice', id: string, decision: 'approve' | 'reject', proof?: { password: string; code: string }) {
     setBusy(true);
     setError('');
     setNotice('');
     try {
       await panelRequest(`/api/operator/reviews/${resource}/${id}`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ decision }),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ decision, ...proof }),
       });
       setNotice(decision === 'approve' ? 'Pengajuan disetujui. Bot akan dibuat otomatis.' : 'Pengajuan ditolak.');
     } catch (reason) { setError((reason as Error).message); }

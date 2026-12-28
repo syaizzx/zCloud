@@ -5,7 +5,7 @@ Untuk pembayaran online, ikuti [pengaturan Midtrans](../infra/security.md#pembay
 ## Aktivasi
 
 1. Pelanggan masuk ke **Billing & Paket**, lalu mulai **Trial Play** atau pilih paket. Jika kapasitas CPU, RAM, dan disk tersedia, sistem menyetujui trial dan menyiapkan instance otomatis. Jika kapasitas belum tersedia, permintaan menunggu kapasitas atau tinjauan operator.
-2. Jika trial belum mendapat kapasitas, operator dapat meninjaunya di **Panel Admin → Pengajuan pelanggan** dan memilih **Terima trial**. Untuk invoice yang dibayar manual, pilih **Konfirmasi bayar** setelah dana diterima. Jika pembayaran online aktif, pembayaran terverifikasi langsung memulai proses pembuatan bot.
+2. Jika trial belum mendapat kapasitas, operator dapat meninjaunya di **Panel Admin → Pengajuan pelanggan** dan memilih **Terima trial**. Untuk invoice yang dibayar manual, pilih **Konfirmasi bayar** setelah dana diterima, periksa nomor dan nominal invoice, lalu masukkan kata sandi operator dan kode authenticator baru. Jika pembayaran online aktif, pembayaran terverifikasi langsung memulai proses pembuatan bot.
 3. Bot dibuat sesuai paket dan muncul otomatis di **Instance Saya** setelah siap. Jika statusnya **Menunggu kapasitas node**, sistem akan mencoba lagi setelah kuota tersedia. Instance yang berhenti masih memakai alokasi paketnya.
 
 ## Pembelian, perpanjangan, dan upgrade
@@ -15,6 +15,8 @@ Untuk pembayaran online, ikuti [pengaturan Midtrans](../infra/security.md#pembay
 - **Upgrade paket** pada bot aktif menaikkan batas CPU dan RAM di instance yang sama. Pilih paket yang lebih tinggi di **Billing & Paket → Perpanjang atau upgrade**. Tanggal berakhir tetap sama. Biaya upgrade adalah selisih nilai paket tujuan dan paket saat ini untuk seluruh sisa hari, termasuk perpanjangan. Sisa hari dibulatkan ke atas. Nilai masing-masing paket dihitung dari harga dikali sisa hari dibagi durasi paket, lalu dibulatkan ke rupiah terdekat. Contohnya, upgrade Starter ke Medium dengan sisa 53 hari dikenakan Rp77.733. Setiap 30 hari tambahan menambah biaya upgrade Rp44.000. Play bernilai Rp0. Sesi WhatsApp, konfigurasi, dan database tetap digunakan. Kuota disk diterapkan jika XFS project quota aktif.
 
 Dashboard dan Billing mencatat jenis transaksi serta waktu pembayaran dalam WIB. Batas bayar menunjukkan waktu terakhir pembayaran invoice. Masa aktif setelah transaksi disimpan saat aktivasi berhasil. Invoice lama yang belum menyimpan tanggal ini tetap menampilkan durasi yang dibeli jika tersedia. Lihat tanggal berakhir terkini di langganan.
+
+Satu pelanggan dapat memiliki satu invoice pembelian baru yang belum dibayar dan belum jatuh tempo. Batas ini terpisah dari perpanjangan dan upgrade. Permintaan ulang dengan kunci idempotensi yang sama tetap menggunakan invoice awal. Endpoint pembuatan pesanan menerima hingga 20 permintaan per akun per menit.
 
 ## Notifikasi pelanggan
 

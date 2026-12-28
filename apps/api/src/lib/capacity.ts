@@ -22,6 +22,16 @@ export async function capacitySnapshot() {
   return { revision, available };
 }
 
+// Public registration can reuse an observation. Admission still checks the
+// revision and current holds under lock, and defers stale trials.
+let recent: { until: number; result: Promise<Snapshot> } | undefined;
+export function registrationCapacity() {
+  if (!recent || recent.until <= Date.now()) {
+    recent = { until: Date.now() + 2000, result: capacitySnapshot() };
+  }
+  return recent.result;
+}
+
 export type Snapshot = Awaited<ReturnType<typeof capacitySnapshot>>;
 
 export async function allocationChanged(tx: Prisma.TransactionClient) {

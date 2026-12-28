@@ -1,7 +1,8 @@
+import { allowAction } from './login-limit.js';
 import { passwordError } from './password-policy.js';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { prisma } from '@zcloud/database';
-import { checkRateLimit, hashPassword, hashSessionToken, isSameOrigin, secureSession, SESSION_COOKIE_NAME, verifyPassword } from './auth.js';
+import { hashPassword, hashSessionToken, isSameOrigin, secureSession, SESSION_COOKIE_NAME, verifyPassword } from './auth.js';
 import { confirmTotp, consumeTotp, prepareTotp, totpEnabled } from './totp.js';
 
 type AccountSession = (req: FastifyRequest) => Promise<{ id: string; user: { id: string } } | null>;
@@ -26,7 +27,7 @@ export function registerAccountSecurity(app: FastifyInstance, getSession: Accoun
     if (!session) return reply.code(401).send({ error: 'Belum masuk.' });
     const { action } = request.params;
     if (!['password', 'totp-prepare', 'totp-confirm'].includes(action)) return reply.code(404).send();
-    if (!checkRateLimit(`security:${session.user.id}`, 12)) {
+    if (!await allowAction('security', session.user.id, 12)) {
       return reply.code(429).send({ error: 'Terlalu banyak percobaan.' });
     }
     const { currentPassword, newPassword, code, challenge, enrollmentToken } = request.body ?? {};

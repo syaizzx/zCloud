@@ -1,9 +1,10 @@
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
 import { Secret, TOTP } from 'otpauth';
 import type { Prisma } from '@zcloud/database';
 
 const configured = process.env.ZCLOUD_AUTH_ENCRYPTION_KEY ?? '';
 const key = /^[a-f0-9]{64}$/i.test(configured) ? Buffer.from(configured, 'hex') : null;
+const totpKey = key && Buffer.from(hkdfSync('sha256', key, '', 'zcloud/auth/totp/v2', 32));
 export const totpEnabled = key !== null;
 export const OPERATOR_SESSION_MS = 60 * 60_000;
 export const ENROLLMENT_TTL_MS = 15 * 60_000;
@@ -13,11 +14,11 @@ function authenticator(secret: Secret, label: string) {
 }
 
 function encrypt(value: string) {
-  if (!key) throw new Error('Kunci 2FA belum tersedia.');
+  if (!totpKey) throw new Error('Kunci 2FA belum tersedia.');
   const iv = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  const cipher = createCipheriv('aes-256-gcm', totpKey, iv);
   const ciphertext = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
-  return Buffer.concat([iv, cipher.getAuthTag(), ciphertext]).toString('base64url');
+  return 'v2.' + Buffer.concat([iv, cipher.getAuthTag(), ciphertext]).toString('base64url');
 }
 
 export function prepareTotp(email: string, enrollment: string) {
@@ -31,8 +32,12 @@ export function prepareTotp(email: string, enrollment: string) {
 
 function open(value: string) {
   if (!key) throw new Error('Kunci 2FA belum tersedia.');
-  const data = Buffer.from(value, 'base64url');
-  const cipher = createDecipheriv('aes-256-gcm', key, data.subarray(0, 12));
+  const versioned = value.startsWith('v2.');
+  const payload = versioned ? value.slice(3) : value;
+  if (!/^[a-zA-Z0-9_-]+$/.test(payload)) throw new Error('Format 2FA tidak valid.');
+  const data = Buffer.from(payload, 'base64url');
+  if (data.length <= 28) throw new Error('Data 2FA tidak lengkap.');
+  const cipher = createDecipheriv('aes-256-gcm', versioned ? totpKey! : key, data.subarray(0, 12));
   cipher.setAuthTag(data.subarray(12, 28));
   return Buffer.concat([cipher.update(data.subarray(28)), cipher.final()]).toString('utf8');
 }

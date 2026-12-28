@@ -19,7 +19,7 @@ export async function verifyPassword(password: string, storedHash: string): Prom
   const parts = storedHash.split(':');
   if (parts.length !== 2) return false;
   const [salt, keyHex] = parts;
-  if (!salt || !keyHex) return false;
+  if (!salt || !keyHex || !/^[a-f0-9]{32}$/i.test(salt) || !/^[a-f0-9]{128}$/i.test(keyHex)) return false;
   const key = Buffer.from(keyHex, 'hex');
   const derived = (await scrypt(password, salt, key.length)) as Buffer;
   return key.length === derived.length && timingSafeEqual(key, derived);
@@ -60,9 +60,14 @@ export function getClientIp(request: FastifyRequest): string {
   return request.ip || 'unknown';
 }
 
-const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+type Bucket = { count: number; resetAt: number };
+const pools = new Map<string, Map<string, Bucket>>();
 export function checkRateLimit(key: string, limit = 15, windowMs = 600_000): boolean {
   const now = Date.now();
+  // Only server-defined endpoint names precede the first colon.
+  const scope = key.split(':', 1)[0]!;
+  let rateBuckets = pools.get(scope);
+  if (!rateBuckets) pools.set(scope, rateBuckets = new Map());
   const entry = rateBuckets.get(key);
   if (rateBuckets.size >= 10_000 && !entry) {
     for (const [bucket, value] of rateBuckets) {

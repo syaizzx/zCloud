@@ -127,7 +127,15 @@ test('registration, operator security, upgrades, last-slot race, payment retries
       assert.deepEqual(await response.json(), await repeated.json());
       assert.equal((await post('/api/auth/login', { email, password })).status, 403);
       const { stdout } = await run(process.execPath, ['apps/api/dist/verify-email-link.js', email], { env });
-      const token = new URL(stdout.trim()).hash.slice(1);
+      let token = new URL(stdout.trim()).hash.slice(1);
+      if (email === 'other@example.test') {
+        for (let i = 0; i < 5; i++) {
+          assert.equal((await post('/api/auth/verify-email', { token, currentPassword: 'wrong' }, undefined, '192.0.2.' + (180 + i))).status, 403);
+        }
+        assert.equal((await post('/api/auth/verify-email', { token, currentPassword: password })).status, 400);
+        const fresh = await run(process.execPath, ['apps/api/dist/verify-email-link.js', email], { env });
+        token = new URL(fresh.stdout.trim()).hash.slice(1);
+      }
       const before = await db.user.findUniqueOrThrow({ where: { email } });
       assert.equal((await post('/api/auth/verify-email', { token, password: 'attacker1' })).status, 428);
       assert.equal((await post('/api/auth/verify-email', { token, currentPassword: 'wrong' })).status, 403);
@@ -250,12 +258,25 @@ test('registration, operator security, upgrades, last-slot race, payment retries
 
     assert.equal((await db.auditLog.count({ where: { actorId: adminUser.id, action: 'auth.registration_closed' } })), 1);
 
+    async function approveInvoice(id) {
+      // Distinct verified reviewer sessions avoid reusing an already consumed TOTP step.
+      const source = await db.user.findUniqueOrThrow({ where: { id: adminUser.id } });
+      const reviewer = await db.user.create({ data: { email: randomUUID() + '@example.test', role: 'ADMIN',
+        name: 'Manual reviewer', totpSecret: source.totpSecret, passwordHash: source.passwordHash } });
+      const token = randomUUID();
+      await db.session.create({ data: { userId: reviewer.id, tokenHash: createHash('sha256').update(token).digest('hex'),
+        operatorVerifiedAt: new Date(), expiresAt: new Date(Date.now() + 60000) } });
+      return post('/api/operator/reviews/invoice/' + id, { decision: 'approve', password, code: codes.generate() }, 'zcloud_session=' + token);
+    }
+
     async function place(subscriptionId) {
       const response = await post('/api/billing/orders', { plan: 'starter', subscriptionId, idempotencyKey: randomUUID() }, buyer);
       assert.equal(response.status, 201, await response.clone().text());
       const data = await response.json();
       assert.equal(data.order.type, subscriptionId ? 'RENEWAL' : 'NEW');
-      const approve = await post('/api/operator/reviews/invoice/' + data.invoice.id, { decision: 'approve' }, admin);
+      const reviewPath = '/api/operator/reviews/invoice/' + data.invoice.id;
+      assert.equal((await post(reviewPath, { decision: 'approve' }, admin)).status, 400);
+      const approve = await approveInvoice(data.invoice.id);
       assert.equal(approve.status, 200, await approve.clone().text());
       return data.invoice.id;
     }
@@ -266,7 +287,20 @@ test('registration, operator security, upgrades, last-slot race, payment retries
       });
     }
 
-    const original = await fulfilled(await place());
+    disk = 4096;
+    const newOrders = [randomUUID(), randomUUID()].map(idempotencyKey => ({ plan: 'starter', idempotencyKey }));
+    const results = await Promise.all(newOrders.map(body => post('/api/billing/orders', body, buyer)));
+    assert.deepEqual(results.map(r => r.status).sort(), [201, 409]);
+    const index = results.findIndex(r => r.status === 201);
+    const first = await results[index].json();
+    const repeat = await post('/api/billing/orders', newOrders[index], buyer);
+    assert.equal(repeat.status, 200);
+    assert.equal((await repeat.json()).invoice.id, first.invoice.id);
+    assert.equal((await post('/api/operator/reviews/invoice/' + first.invoice.id,
+      { decision: 'approve', password: 'incorrect', code: '000000' }, admin)).status, 403);
+    assert.equal((await approveInvoice(first.invoice.id)).status, 200);
+    disk = 1024;
+    const original = await fulfilled(first.invoice.id);
     const originalInvoice = await db.invoice.findFirstOrThrow({ where: { subscriptionId: original.id } });
     const marker = await db.payment.create({ data: {
       invoiceId: originalInvoice.id, provider: 'midtrans', externalId: 'fixture-pending',
@@ -336,7 +370,6 @@ test('registration, operator security, upgrades, last-slot race, payment retries
     assert.equal(upgraded.order.amountIDR, 77733);
     assert.equal(upgraded.order.purchasedDurationDays, 0);
     assert.equal((await order(payload)).status, 409);
-    const approveInvoice = id => post('/api/operator/reviews/invoice/' + id, { decision: 'approve' }, admin);
     assert.equal((await approveInvoice(upgraded.invoice.id)).status, 200);
     const afterUpgrade = await fulfilled(upgraded.invoice.id);
     const history = (await get('/api/billing/overview', buyer)).invoices;

@@ -1,8 +1,9 @@
+import { allowAction } from './login-limit.js';
 import { request as httpRequest } from 'node:http';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { prisma } from '@zcloud/database';
 import { instanceSeries, nodeSeries, recentMetrics, recentRevenue, startMetrics } from './metrics.js';
-import { checkRateLimit, getClientIp, isSameOrigin } from './auth.js';
+import { isSameOrigin } from './auth.js';
 
 type Viewer = { id: string; name: string; email: string; role: 'ADMIN' | 'CUSTOMER' };
 type SessionLookup = (request: FastifyRequest) => Promise<{ user: Viewer } | null>;
@@ -147,7 +148,7 @@ export function registerManagedInstances(app: FastifyInstance, getSession: Sessi
     if (!action || !['start', 'stop', 'restart', 'pair', 'cancel-pairing'].includes(action)) {
       return reply.code(400).send({ error: 'Operasi tidak dikenal.' });
     }
-    if (!checkRateLimit(`instance:${session.user.id}:${getClientIp(request)}`, 12, 60_000)) {
+    if (!await allowAction('instance', session.user.id, 12, 1)) {
       return reply.code(429).send({ error: 'Terlalu banyak perintah. Coba lagi dalam satu menit.' });
     }
     const method = typeof body.method === 'string' ? body.method : undefined;

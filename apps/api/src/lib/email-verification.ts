@@ -1,3 +1,5 @@
+import { timingSafeEqual } from 'node:crypto';
+import { allowAction } from './login-limit.js';
 import { accountMail } from './mail-template.js';
 import type { FastifyInstance } from 'fastify';
 import { Resolver } from 'node:dns/promises';
@@ -25,15 +27,23 @@ export async function buildVerificationLink(email: string) {
   return new URL(`/verifikasi-email#${raw}`, authOrigin).href;
 }
 
+const excludedV6 = ['2002::/16', '2001::/32', '2001:db8::/32', '2001:10::/28', '2001:2::/48']
+  .map(prefix => ipaddr.IPv6.parseCIDR(prefix));
+
+export function publicMailAddress(address: string) {
+  const ip = ipaddr.parse(address);
+  if (ip.range() !== 'unicast') return false;
+  if (ip.kind() === 'ipv4') return true;
+  const v6 = ip as ipaddr.IPv6;
+  return v6.match(ipaddr.IPv6.parse('2000::'), 3) && !excludedV6.some(prefix => v6.match(prefix));
+}
+
 async function publicAddress(host: string) {
   const resolver = new Resolver({ timeout: 2500, tries: 1 });
   const results = await Promise.allSettled([resolver.resolve4(host), resolver.resolve6(host)]);
   const addresses = results.flatMap(result => result.status === 'fulfilled' ? result.value : []);
   if (!addresses.length) throw Object.assign(new Error(), { code: 'EDNS' });
-  if (addresses.some(address => {
-    const ip = ipaddr.process(address);
-    return ip.range() !== 'unicast' || (ip.kind() === 'ipv6' && !(ip as ipaddr.IPv6).match(ipaddr.IPv6.parse('2000::'), 3));
-  })) throw Object.assign(new Error(), { code: 'EPRIVATE' });
+  if (addresses.some(address => !publicMailAddress(address))) throw Object.assign(new Error(), { code: 'EPRIVATE' });
   return addresses[0]!;
 }
 
@@ -95,8 +105,14 @@ export function registerEmailVerification(app: FastifyInstance) {
     const entry = await prisma.emailVerification.findUnique({ where: { tokenHash }, include: { user: { select: { passwordHash: true } } } });
     if (!entry || entry.expiresAt <= new Date()) return reply.code(400).send(invalid);
     const { passwordHash } = entry.user;
-    if (request.cookies.zcloud_signup !== registrationProof(passwordHash)) {
+    const supplied = Buffer.from(request.cookies.zcloud_signup ?? '');
+    const expected = Buffer.from(registrationProof(passwordHash));
+    if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
       if (!currentPassword) return reply.code(428).send({ error: 'Konfirmasi kata sandi pendaftaran di browser ini.' });
+      if (!await allowAction('verification-proof', tokenHash, 5, 60)) {
+        await prisma.emailVerification.deleteMany({ where: { tokenHash } });
+        return reply.code(400).send(invalid);
+      }
       if (typeof currentPassword !== 'string' || currentPassword.length > 128 || !await verifyPassword(currentPassword, passwordHash))
         return reply.code(403).send({ error: 'Kata sandi pendaftaran tidak cocok.' });
     }

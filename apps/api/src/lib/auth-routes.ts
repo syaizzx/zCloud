@@ -1,5 +1,5 @@
-import { allowLogin } from './login-limit.js';
-import { capacitySnapshot } from './capacity.js';
+import { allowAction, allowLogin } from './login-limit.js';
+import { registrationCapacity } from './capacity.js';
 import { passwordError } from './password-policy.js';
 import { readIntegrationStatus } from './integration-settings.js';
 import { oauthProviders } from './oauth.js';
@@ -11,6 +11,8 @@ import { prisma } from '@zcloud/database';
 import { SESSION_COOKIE_NAME, SESSION_TTL_MS, checkRateLimit, createSessionToken, getClientIp, hashPassword, hashSessionToken, authEnabled, authOrigin, secureSession, isSameOrigin, isAccountEmail, sanitizeNextPath, verifyPassword } from './auth.js';
 import { getSession, setSessionCookie } from './session.js';
 import { type FastifyInstance } from 'fastify';
+
+const dummyHash = '0'.repeat(32) + ':' + '0'.repeat(128);
 
 export function registerAuthRoutes(app: FastifyInstance) {
   const cleanup = setInterval(() => {
@@ -60,7 +62,7 @@ export function registerAuthRoutes(app: FastifyInstance) {
       if (error) return reply.code(400).send({ error });
 
       const passwordHash = await hashPassword(password);
-      const snapshot = planSlug === 'play' ? await capacitySnapshot().catch(() => null) : null;
+      const snapshot = planSlug === 'play' ? await registrationCapacity().catch(() => null) : null;
       const registrationOpen = await prisma.$transaction(async tx => {
         const [policy] = await tx.$queryRaw<{ registrationEnabled: boolean }[]>`
           SELECT "registrationEnabled" FROM auth_policy WHERE id = 1 FOR SHARE
@@ -116,7 +118,13 @@ export function registerAuthRoutes(app: FastifyInstance) {
         return reply.code(401).send({ error: 'Email atau kata sandi tidak cocok.' });
       }
 
-      if (!await allowLogin('pair', JSON.stringify([email, ip])) || !await allowLogin('email', email)) {
+      if (!await allowLogin('pair', JSON.stringify([email, ip]))) {
+        return reply.code(429).send({ error: 'Terlalu banyak percobaan masuk. Coba lagi nanti.' });
+      }
+      if (!await allowLogin('email', email)) {
+        if (await prisma.user.findFirst({ where: { email, role: 'ADMIN' }, select: { id: true } })) {
+          app.log.warn('Batas login global akun operator tercapai.');
+        }
         return reply.code(429).send({ error: 'Terlalu banyak percobaan masuk. Coba lagi nanti.' });
       }
 
@@ -124,8 +132,8 @@ export function registerAuthRoutes(app: FastifyInstance) {
         where: { email },
         select: { id: true, name: true, email: true, role: true, status: true, passwordHash: true, emailVerificationRequired: true, emailVerifiedAt: true, totpSecret: true },
       });
-      const valid = user !== null && user.status === 'ACTIVE' && (await verifyPassword(password, user.passwordHash));
-      if (!valid) {
+      const valid = await verifyPassword(password, user?.status === 'ACTIVE' ? user.passwordHash : dummyHash);
+      if (!user || user.status !== 'ACTIVE' || !valid) {
         return reply.code(401).send({ error: 'Email atau kata sandi tidak cocok.' });
       }
 
@@ -137,7 +145,7 @@ export function registerAuthRoutes(app: FastifyInstance) {
       if (user.totpSecret && !request.body?.otp) {
         return reply.code(401).send({ error: 'Masukkan kode dari aplikasi authenticator.', code: 'OTP_REQUIRED' });
       }
-      if (user.totpSecret && !checkRateLimit(`login-otp:${user.id}`, 6, 5 * 60_000)) {
+      if (user.totpSecret && !await allowAction('login-otp', user.id, 6, 5)) {
         return reply.code(429).send({ error: 'Terlalu banyak percobaan kode authenticator.' });
       }
       const { raw, hash } = createSessionToken();
