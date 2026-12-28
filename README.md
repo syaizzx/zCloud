@@ -89,7 +89,25 @@ Kirim tautan kepada pemilik akun melalui kanal privat. Tautan berlaku 30 menit d
 
 ## Pengujian
 
-Jalankan `pnpm test` untuk menguji lifecycle engine, backup SQLite dan pembaruan runtime. Uji API dengan PostgreSQL membutuhkan `ZCLOUD_TEST_DATABASE_URL` dan build API. GitHub Actions menjalankan pemeriksaan ini secara otomatis.
+Gunakan Node.js 24 dan pnpm versi yang tercantum di `package.json`. Jalankan seluruh pemeriksaan dari root repository:
+
+```bash
+pnpm install --frozen-lockfile
+pnpm build
+pnpm typecheck
+pnpm test
+```
+
+Sebagian test unit dan engine dapat berjalan tanpa PostgreSQL. Agar lifecycle API, checkout, webhook, race condition, dan provisioning ikut diuji, sediakan PostgreSQL khusus test lalu set `ZCLOUD_TEST_DATABASE_URL`. Test memakai schema acak untuk mengisolasi data pada setiap run dan menjalankan migrasi di schema tersebut. Schema test tertinggal di database khusus test setelah run, sehingga database itu sebaiknya hanya dipakai untuk pengujian. Jangan arahkan URL ini ke database deployment.
+
+```bash
+export ZCLOUD_TEST_DATABASE_URL='postgresql://zcloud_test:password@127.0.0.1:5432/zcloud_test'
+export DATABASE_URL="$ZCLOUD_TEST_DATABASE_URL"
+pnpm build
+pnpm test
+```
+
+Lifecycle API memakai PostgreSQL nyata, tetapi agent WhatsApp dan endpoint Midtrans/OAuth memakai fixture lokal. Hasilnya menguji logika integrasi, callback, otorisasi, retry, dan idempotensi tanpa menghubungi provider atau nomor WhatsApp sungguhan. Test storage memakai direktori sementara. CI menjalankan build dan test dengan PostgreSQL 16, serta test kuota project XFS pada runner Linux disposable dengan Docker. Test GitHub Actions tidak memasang atau mengubah deployment pelanggan.
 
 ## Login sosial dan grafik
 
