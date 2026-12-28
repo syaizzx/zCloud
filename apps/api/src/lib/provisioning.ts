@@ -255,7 +255,7 @@ export function startProvisioning(app: FastifyInstance) {
 
   async function prepareTrials() {
     const queue = await prisma.trialClaim.findMany({
-      where: { status: 'APPROVED', provisioningAttempts: { lt: maxAttempts }, user: { status: 'ACTIVE' }, subscription: { status: 'PENDING' } },
+      where: { status: { in: ['PENDING', 'APPROVED'] }, provisioningAttempts: { lt: maxAttempts }, user: { status: 'ACTIVE' }, subscription: { status: 'PENDING' } },
       include: { subscription: { include: { plan: true } } },
       orderBy: { updatedAt: 'asc' }, take: 5,
     });
@@ -264,11 +264,22 @@ export function startProvisioning(app: FastifyInstance) {
       if (!subscription) continue;
       const { plan } = subscription;
       try {
+        if (trial.status === 'PENDING') {
+          const approved = await prisma.$transaction(async tx => {
+            await lockCapacity(tx);
+            const current = await tx.trialClaim.findUnique({ where: { id: trial.id }, include: { subscription: true } });
+            if (!current || current.status !== 'PENDING' || current.subscription?.status !== 'PENDING' ||
+                !fits(await freeCapacity(tx), plan)) return current?.status === 'APPROVED';
+            return Boolean((await tx.trialClaim.updateMany({ where: { id: trial.id, status: 'PENDING' },
+              data: { status: 'APPROVED', provisioningIssue: null } })).count);
+          });
+          if (!approved) continue;
+        }
         const instance = await prisma.$transaction(async tx => {
           await lockCapacity(tx);
           // A previous attempt can already own a container while its health check starts.
           const identity = createHash('sha256').update(`trial:${trial.id}`).digest('hex').slice(0, 32);
-          if (!fits(await freeCapacity(tx), plan)) {
+          if (!fits(await freeCapacity(tx, undefined, trial.id), plan)) {
             const rows = await agent<{ identity: string }[]>('list');
             if (!rows.some(row => row.identity === identity)) throw Object.assign(new Error('capacity'), { status: 409 });
           }

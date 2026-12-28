@@ -24,7 +24,9 @@ Untuk Gmail, gunakan `smtp.gmail.com` dan STARTTLS 587 atau TLS 465. Isi usernam
 
 Sandi baru di web harus mengandung huruf dan angka, minimal 8 karakter untuk pelanggan dan 12 karakter untuk operator. Batas maksimum 128 karakter. Aturan ini berlaku saat membuat atau mengganti sandi. Akun lama tetap bisa masuk dengan sandi sebelumnya.
 
-Akun pelanggan baru pada domain HTTPS wajib memverifikasi email. Setelah SMTP aktif, zCloud mengirim tautan verifikasi ketika pelanggan mendaftar. Tautan sekali pakai berlaku satu jam. Di browser pendaftaran, tautan langsung memverifikasi email. Browser lain meminta konfirmasi sandi yang dibuat saat mendaftar. Verifikasi tidak mengubah sandi. Operator juga dapat mengirim ulang tautan atau mengirim tautan reset dari **Manajemen pengguna**. Jika SMTP belum tersedia, operator dapat membuat tautan sekali pakai dari terminal.
+Akun pelanggan baru pada domain HTTPS wajib memverifikasi email. Setelah SMTP aktif, zCloud mengirim tautan verifikasi ketika pelanggan mendaftar. Tautan sekali pakai berlaku satu jam. Di browser pendaftaran, tautan langsung memverifikasi email. Browser lain meminta konfirmasi sandi yang dibuat saat mendaftar. Verifikasi tidak mengubah sandi.
+
+Pelanggan yang lupa kata sandi dapat meminta tautan reset sendiri dari **Masuk → Lupa kata sandi?**. Respons tidak membedakan email terdaftar dan tidak terdaftar. Reset publik hanya tersedia bagi akun pelanggan aktif dan dibatasi per alamat IP serta email. Tautan sekali pakai berlaku 30 menit dan mencabut seluruh sesi lama setelah digunakan. SMTP harus aktif agar tautan sampai ke email pelanggan. Operator tetap dapat membuat tautan reset dari **Manajemen pengguna** setelah memverifikasi permintaan pelanggan, atau dari terminal jika SMTP belum tersedia.
 
 ```bash
 sudo docker compose exec -T api node apps/api/dist/verify-email-link.js pelanggan@example.com

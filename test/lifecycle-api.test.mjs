@@ -143,6 +143,13 @@ test('registration, operator security, upgrades, last-slot race, payment retries
     const buyerEmail = 'buyer@example.test';
     const buyer = await register(buyerEmail);
     const stranger = await register('other@example.test');
+    const forgotPassword = email => post('/api/auth/forgot-password', { email });
+    const knownReset = await forgotPassword(buyerEmail);
+    const unknownReset = await forgotPassword('missing@example.test');
+    assert.equal(knownReset.status, 202);
+    assert.equal(unknownReset.status, 202);
+    assert.deepEqual(await knownReset.json(), await unknownReset.json());
+    assert.equal(await db.passwordReset.count({ where: { userId: (await db.user.findUniqueOrThrow({ where: { email: buyerEmail } })).id } }), 1);
     const config = await get('/api/auth/config');
     assert.deepEqual(config.providers.map(provider => provider.id), ['google', 'github', 'discord']);
     assert.equal(JSON.stringify(config).includes('fixture-google'), false);
@@ -171,7 +178,9 @@ test('registration, operator security, upgrades, last-slot race, payment retries
     const social = await db.user.findUniqueOrThrow({ where: { email: 'social@example.test' }, include: { trialClaim: true } });
     assert.equal(social.role, 'CUSTOMER');
     assert.ok(social.emailVerifiedAt);
-    assert.equal(social.trialClaim.status, 'PENDING');
+    assert.ok(['APPROVED', 'ACTIVE'].includes(social.trialClaim.status));
+    await db.trialClaim.update({ where: { userId: social.id }, data: { status: 'REJECTED' } });
+    await db.subscription.update({ where: { id: social.trialClaim.subscriptionId }, data: { status: 'TERMINATED' } });
     assert.equal((await github.finish()).headers.get('location'), '/masuk?oauth=failed');
     const unverified = await oauthStart('discord', 'register');
     assert.equal((await unverified.finish()).headers.get('location'), '/daftar?oauth=unverified');
@@ -502,8 +511,18 @@ test('registration, operator security, upgrades, last-slot race, payment retries
     const overridden = await post('/api/auth/oauth/github/start', { intent: 'login' });
     assert.equal(new URL((await overridden.json()).url).searchParams.get('client_id'), 'panel-github-fixture');
     assert.equal((await db.auditLog.count({ where: { actorId: configAdmin.id, action: 'auth.integration.save' } })), 2);
+
+    disk = 0;
+    const deferredResponse = await order({ plan: 'play' }, stranger);
+    assert.equal(deferredResponse.status, 201);
+    const deferredTrial = await deferredResponse.json();
+    const strangerUser = await db.user.findUniqueOrThrow({ where: { email: 'other@example.test' } });
+    assert.equal((await db.trialClaim.findUniqueOrThrow({ where: { userId: strangerUser.id } })).status, 'PENDING');
+    disk = 1024;
+    await until(async () => (await db.trialClaim.findUniqueOrThrow({ where: { userId: strangerUser.id } })).status === 'ACTIVE');
+
   } catch (error) {
-    throw new Error(output, { cause: error });
+    throw new Error(`${output}\n${error instanceof Error ? error.stack : String(error)}`, { cause: error });
   } finally {
     if (api && api.exitCode === null) {
       const exited = new Promise(resolve => api.once('exit', resolve));

@@ -11,10 +11,10 @@ const features = [
 ];
 
 const questions = [
-  ['Apa yang didapat dari Play?', 'Play menyediakan satu instance WhatsApp dengan 0,25 vCPU dan 256 MiB RAM selama 3 hari. Ajukan trial dari panel pelanggan.'],
+  ['Apa yang didapat dari Play?', 'Play menyediakan satu instance WhatsApp dengan 0,25 vCPU dan 256 MiB RAM selama 3 hari. Mulai trial dari panel pelanggan. Instance disiapkan otomatis saat kapasitas node tersedia.'],
   ['Bagaimana menghubungkan WhatsApp?', 'Buka instance, pilih tab WhatsApp, lalu pilih pindai QR atau kode pairing. Untuk kode pairing, masukkan nomor WhatsApp dengan kode negara.'],
   ['Apakah harus menautkan WhatsApp ulang setelah perpanjangan?', 'Sesi dan data bot tetap tersimpan ketika Anda memperpanjang instance yang sama sebelum data dihapus sesuai masa retensi.'],
-  ['Kapan instance tersedia?', 'Setelah trial disetujui atau pembayaran dikonfirmasi, sistem menyiapkan instance sesuai kapasitas node. Progresnya terlihat di Dashboard.'],
+  ['Kapan instance tersedia?', 'Setelah trial mendapat kapasitas atau pembayaran dikonfirmasi, sistem menyiapkan instance sesuai kapasitas node. Progresnya terlihat di Dashboard.'],
 ];
 
 const links = <><a href="#platform">Platform</a><a href="#fitur">Keunggulan</a><a href="#paket">Harga</a><a href="#faq">FAQ</a></>;

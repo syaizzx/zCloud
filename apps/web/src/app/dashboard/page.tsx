@@ -67,7 +67,7 @@ export default function DashboardPage() {
           <span className="zc-muted flex items-center gap-2 text-xs"><Timer size={15} className="zc-accent" /> Trial Play</span>
           <strong className="mt-1.5 block text-sm font-extrabold sm:text-lg">
             {!data ? '—' : user?.trialClaim
-              ? ({ PENDING: 'Menunggu persetujuan', APPROVED: provisioningLabel(user.trialClaim.provisioningIssue), REJECTED: 'Ditolak',
+              ? ({ PENDING: 'Menunggu kapasitas atau tinjauan operator', APPROVED: provisioningLabel(user.trialClaim.provisioningIssue), REJECTED: 'Ditolak',
                 ACTIVE: 'Aktif', EXPIRED: 'Berakhir', CONVERTED: 'Dikonversi' } as Record<string, string>)[user.trialClaim.status] ?? user.trialClaim.status
               : 'Belum diklaim'}
           </strong>

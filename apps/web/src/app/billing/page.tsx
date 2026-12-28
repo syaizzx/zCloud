@@ -99,7 +99,7 @@ export default function BillingPage() {
       if (!res.ok) {
         setNotice({ text: data.error ?? 'Gagal membuat pesanan.', isError: true });
       } else if (data.type === 'trial') {
-        setNotice({ text: 'Permintaan trial Play tersimpan. Cek statusnya di Dashboard.', isError: false });
+        setNotice({ text: 'Permintaan trial Play tersimpan. Jika kapasitas tersedia, instance mulai disiapkan otomatis. Cek statusnya di Dashboard.', isError: false });
       } else if (data.checkoutUrl) {
         window.location.assign(data.checkoutUrl);
         return;
@@ -233,7 +233,7 @@ export default function BillingPage() {
                 {busySlug === plan.slug
                   ? 'Memproses...'
                   : stock === false ? 'Kapasitas penuh' : stock !== true ? 'Memeriksa kapasitas…' : plan.isTrial
-                    ? overview?.user.trialClaim?.status === 'REJECTED' ? 'Trial ditolak' : trialClaimed ? 'Sudah diklaim' : 'Ajukan Trial Play'
+                    ? overview?.user.trialClaim?.status === 'REJECTED' ? 'Trial ditolak' : trialClaimed ? 'Sudah diklaim' : 'Mulai Trial Play'
                     : `${overview?.checkoutEnabled ? 'Beli' : 'Buat Invoice'} ${plan.name}`}
               </button>
             </article>

@@ -28,8 +28,8 @@ Kode bot digunakan bersama. Konfigurasi, database lokal, dan sesi WhatsApp disim
 
 ## Aktifkan bot dari web
 
-1. Pelanggan masuk ke **Billing & Paket**, lalu ajukan **Trial Play** atau pilih paket.
-2. Operator buka **Panel Admin → Pengajuan pelanggan**, lalu pilih **Terima trial**. Untuk invoice yang dibayar manual, pilih **Konfirmasi bayar** setelah dana diterima. Jika pembayaran online aktif, pembayaran terverifikasi langsung memulai proses pembuatan bot.
+1. Pelanggan masuk ke **Billing & Paket**, lalu mulai **Trial Play** atau pilih paket. Jika kapasitas CPU, RAM, dan disk tersedia, sistem menyetujui trial dan menyiapkan instance otomatis. Jika kapasitas belum tersedia, permintaan menunggu kapasitas atau tinjauan operator.
+2. Jika trial belum mendapat kapasitas, operator dapat meninjaunya di **Panel Admin → Pengajuan pelanggan** dan memilih **Terima trial**. Untuk invoice yang dibayar manual, pilih **Konfirmasi bayar** setelah dana diterima. Jika pembayaran online aktif, pembayaran terverifikasi langsung memulai proses pembuatan bot.
 3. Bot dibuat sesuai paket dan muncul otomatis di **Instance Saya** setelah siap. Jika statusnya **Menunggu kapasitas node**, sistem akan mencoba lagi setelah kuota tersedia. Instance yang berhenti masih memakai alokasi paketnya.
 
 ### Pembelian, perpanjangan, dan upgrade
@@ -79,7 +79,9 @@ sudo bash backup.sh /var/backups/zcloud
 
 Backup berisi dump database web, salinan SQLite node beserta kunci sesi, dan arsip tiap volume bot. Folder dibuat dengan akses terbatas dan ditandai `COMPLETE` setelah diperiksa. Simpan salinan backup di luar VPS melalui penyimpanan privat. Cadangkan juga file deployment `.env` secara terpisah karena berisi kredensial dan konfigurasi layanan. [Panduan pemulihan backup](infra/restore.md)
 
-Jika pelanggan lupa kata sandi, operator memverifikasi identitasnya terlebih dahulu dan kemudian membuat tautan pemulihan dari folder deployment.
+Pelanggan yang lupa kata sandi dapat memilih **Lupa kata sandi?** di halaman Masuk dan meminta tautan reset melalui email. Respons tidak membedakan email terdaftar dan tidak terdaftar. Tautan berlaku 30 menit, hanya bisa digunakan sekali, dan mencabut semua sesi lama. SMTP harus aktif agar email reset terkirim.
+
+Operator tetap dapat membuat tautan reset dari folder deployment setelah memverifikasi permintaan pelanggan.
 
 ```bash
 sudo docker compose exec -T api node apps/api/dist/reset-password-link.js pelanggan@example.com

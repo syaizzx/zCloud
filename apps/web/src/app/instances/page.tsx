@@ -38,7 +38,7 @@ export default function InstancesPage() {
         : data.instances.length === 0 ? (
           <div className="mt-6 rounded-2xl border border-slate-200 bg-white p-6">
             <h2 className="font-semibold">Belum ada instance</h2>
-            <p className="mt-1 text-sm text-slate-600">Bot muncul otomatis setelah trial disetujui atau pembayaran dikonfirmasi. Halaman ini akan diperbarui sendiri.</p>
+            <p className="mt-1 text-sm text-slate-600">Bot muncul otomatis setelah trial mendapat kapasitas atau pembayaran dikonfirmasi. Halaman ini akan diperbarui sendiri.</p>
             <Link href="/billing" className="mt-4 inline-block text-sm font-semibold text-[#1948c8]">Lihat paket →</Link>
           </div>
         ) : (
