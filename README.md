@@ -2,9 +2,57 @@
 
 zCloud menyediakan panel web untuk menjalankan bot WhatsApp. Operator memasang proyek bot, lalu pelanggan mengelola instance dan menghubungkan nomor WhatsApp miliknya dari web.
 
+**Bot bawaan hanya contoh FAQ.** Setelah pairing, kirim `faq` atau `/faq` dari nomor lain lewat chat pribadi. Bot membalas “Halo! Ini bot FAQ uji zCloud.” Pesan lain dan pesan grup diabaikan. Untuk fitur lain, [pasang proyek bot sendiri](#pasang-proyek-bot).
+
+**Risiko WhatsApp** — zCloud menggunakan Baileys, pustaka tidak resmi. WhatsApp dapat membatasi atau memblokir nomor yang terhubung. Untuk uji coba, gunakan nomor khusus.
+
+## Fitur
+
+- Hubungkan WhatsApp lewat QR atau kode pairing, kelola bot, baca log, dan pantau CPU serta RAM.
+- Kelola trial, invoice, pembayaran manual atau Midtrans, perpanjangan, dan upgrade.
+- Lindungi akun dengan verifikasi email, reset kata sandi mandiri, dan 2FA wajib untuk operator.
+
+![Dashboard pelanggan dengan satu bot FAQ aktif dan ringkasan tagihan](docs/images/dashboard.png)
+
+*Tangkapan layar panel lokal dengan data contoh.*
+
+## Paket bawaan
+
+| Paket | Harga | Masa aktif | vCPU | RAM | Disk |
+|---|---:|---:|---:|---:|---:|
+| Play | Gratis | 3 hari | 0,25 | 256 MiB | 512 MiB |
+| Starter | Rp45.000 | 30 hari | 0,5 | 512 MiB | 1 GiB |
+| Medium | Rp89.000 | 30 hari | 1 | 1 GiB | 2 GiB |
+| High | Rp159.000 | 30 hari | 2 | 2 GiB | 4 GiB |
+
+Setiap [paket awal](packages/database/prisma/seed.ts) mencakup satu sesi WhatsApp. Stok mengikuti kapasitas node.
+
+## Arsitektur
+
+```mermaid
+flowchart LR
+  Browser --> Caddy
+  Caddy --> Web[Web Next.js]
+  Caddy --> API[API Fastify]
+  API --> PostgreSQL
+  API --> Agent
+  Agent --> SQLite
+  Agent --> Docker
+  Docker --> Bot[Container bot per instance]
+  Bot --> Volume[Volume data per instance]
+```
+
+Pada mode domain, Caddy menangani HTTPS. Web menampilkan panel, API mengelola akun dan transaksi, lalu agent mengatur container Docker dan mencatat alokasi node di SQLite.
+
+## Syarat VPS
+
+- Gunakan Ubuntu 24.04 dengan Git. Untuk instalasi kecil, rekomendasi awalnya **2 vCPU, RAM 4 GiB, dan disk 40 GiB**. Ini perkiraan perencanaan. Sisakan CPU dan RAM untuk sistem, build, PostgreSQL, dan panel sebelum menghitung jumlah bot.
+- Saat membuat pool XFS pertama kali, installer mengambil **sepertiga ruang kosong, maksimal 16 GiB**. Sebelum langkah ini harus tersedia **minimal 3840 MiB** agar pool mencapai 1280 MiB. Sediakan ruang tambahan untuk image Docker, build, log, dan backup.
+- Pool otomatis memerlukan loop device dan XFS project quota. Anggaran volume bot sebesar 90% dari ukuran pool, termasuk volume arsip. Jika loop device tidak tersedia, ikuti [panduan mount XFS khusus](infra/security.md#firewall-dan-penyimpanan).
+
 ## Instalasi
 
-Gunakan VPS Ubuntu 24.04 dengan Git. Untuk membuka panel dari HP, siapkan domain yang mengarah ke IP VPS dan buka port TCP 80 dan 443.
+Untuk membuka panel dari HP, siapkan domain yang mengarah ke IP VPS dan buka port TCP 80 dan 443.
 
 ```bash
 git clone https://github.com/syaizzx/zCloud.git
@@ -14,7 +62,18 @@ sudo bash install.sh
 
 Di terminal, pilih **Domain publik** untuk akses HTTPS dan masukkan domain tanpa awalan `https://`. Untuk tes dari VPS, pilih **Lokal** dan buka `http://127.0.0.1:3000`. Mode **IPv4 publik** menyediakan landing page melalui HTTP.
 
-Masukkan email dan kata sandi operator saat diminta. Setelah instalasi selesai, masuk lewat web dengan akun itu dan [aktifkan 2FA](infra/security.md#akun) sebelum membuka **Panel Admin** di `/panel`. Instalasi ulang menggunakan akun dan konfigurasi yang sudah tersimpan. Kalau memasang dengan opsi `--non-interactive` pada VPS baru, installer menyimpan kredensial awal di `/opt/zcloud/admin.credentials`.
+Masukkan email dan kata sandi operator saat diminta. Instalasi ulang menggunakan akun dan konfigurasi yang sudah tersimpan. Kalau memasang dengan opsi `--non-interactive` pada VPS baru, installer menyimpan kredensial awal di `/opt/zcloud/admin.credentials`.
+
+### Aktivasi 2FA operator
+
+Masuk dengan akun operator untuk membuka `/aktivasi-operator`. Panel admin memerlukan 2FA. Buat token di terminal VPS dari direktori deployment dan ganti alamat contoh dengan email operator.
+
+```bash
+cd /opt/zcloud
+sudo docker compose exec -T api node apps/api/dist/admin-enrollment.js admin@contoh.com
+```
+
+Masukkan token dalam 15 menit, pindai QR dengan aplikasi authenticator, lalu masukkan kode enam digit. Masuk kembali dengan kode berikutnya untuk membuka `/panel`. Simpan token dan QR secara privat. Selanjutnya, [atur SMTP](infra/security.md#smtp-dan-verifikasi-pelanggan) untuk verifikasi email dan reset kata sandi.
 
 ## Pasang proyek bot
 
@@ -26,27 +85,13 @@ Langkah ini dilakukan operator di folder repositori.
 
 Kode bot digunakan bersama. Konfigurasi, database lokal, dan sesi WhatsApp disimpan terpisah per instance. Gunakan `dataDir` saat kode bot membaca atau menulis database dan konfigurasi lokal.
 
-## Aktifkan bot dari web
+## Trial dan pembayaran
 
-1. Pelanggan masuk ke **Billing & Paket**, lalu mulai **Trial Play** atau pilih paket. Jika kapasitas CPU, RAM, dan disk tersedia, sistem menyetujui trial dan menyiapkan instance otomatis. Jika kapasitas belum tersedia, permintaan menunggu kapasitas atau tinjauan operator.
-2. Jika trial belum mendapat kapasitas, operator dapat meninjaunya di **Panel Admin → Pengajuan pelanggan** dan memilih **Terima trial**. Untuk invoice yang dibayar manual, pilih **Konfirmasi bayar** setelah dana diterima. Jika pembayaran online aktif, pembayaran terverifikasi langsung memulai proses pembuatan bot.
-3. Bot dibuat sesuai paket dan muncul otomatis di **Instance Saya** setelah siap. Jika statusnya **Menunggu kapasitas node**, sistem akan mencoba lagi setelah kuota tersedia. Instance yang berhenti masih memakai alokasi paketnya.
+Buka **Billing & Paket** untuk memulai Trial Play atau membeli paket. Trial diproses otomatis saat CPU, RAM, dan disk tersedia. Jika kapasitas penuh, klaim yang sudah tercatat menunggu. Bot yang siap muncul di **Instance Saya**.
 
-### Pembelian, perpanjangan, dan upgrade
+Untuk pembayaran manual, operator mengonfirmasi invoice setelah dana diterima. Untuk Midtrans, buka **Panel Admin → Pengguna & Akses → Pembayaran Midtrans**, pilih Sandbox untuk pengujian, simpan Server Key, lalu salin **Payment Notification URL** dari panel ke dashboard Midtrans. Ikuti [panduan Midtrans](infra/security.md#pembayaran-midtrans) sebelum menerima pembayaran nyata.
 
-- **Pembelian baru** membuat bot baru. Masa aktif dimulai setelah bot siap.
-- **Perpanjang bot ini** menambah durasi paket yang sama dari akhir masa aktif, atau dari saat aktivasi ulang jika langganan sudah kedaluwarsa.
-- **Upgrade paket** pada bot aktif menaikkan batas CPU dan RAM di instance yang sama. Pilih paket yang lebih tinggi di **Billing & Paket → Perpanjang atau upgrade**. Tanggal berakhir tetap sama. Biaya upgrade adalah selisih nilai paket tujuan dan paket saat ini untuk seluruh sisa hari, termasuk perpanjangan. Sisa hari dibulatkan ke atas. Nilai masing-masing paket dihitung dari harga dikali sisa hari dibagi durasi paket, lalu dibulatkan ke rupiah terdekat. Contohnya, upgrade Starter ke Medium dengan sisa 53 hari dikenakan Rp77.733. Setiap 30 hari tambahan menambah biaya upgrade Rp44.000. Play bernilai Rp0. Sesi WhatsApp, konfigurasi, dan database tetap digunakan. Kuota disk diterapkan jika XFS project quota aktif.
-
-Dashboard dan Billing mencatat jenis transaksi serta waktu pembayaran dalam WIB. Batas bayar menunjukkan waktu terakhir pembayaran invoice. Masa aktif setelah transaksi disimpan saat aktivasi berhasil. Invoice lama yang belum menyimpan tanggal ini tetap menampilkan durasi yang dibeli jika tersedia. Lihat tanggal berakhir terkini di langganan.
-
-### Jika checkout bermasalah
-
-Invoice baru menahan kapasitas CPU dan RAM hingga 30 menit. Batas bayar upgrade tidak melewati akhir masa aktif. Upgrade bot aktif hanya memerlukan selisih kapasitas. Invoice yang sudah dibayar tetap menahan kapasitas selama proses aktivasi. Jika agent sementara tidak tersedia, sistem mencoba kembali setiap 15 detik dengan identitas bot yang sama. Cek status invoice sebelum memesan ulang.
-
-Jika node menolak alokasi karena penuh setelah pembayaran atau Midtrans baru mengonfirmasi setelah batas bayar, transaksi masuk antrean **Pengembalian dana menunggu operator**. Operator harus memeriksa transaksi di Midtrans dan memproses pengembalian dana. Status antrean tidak berarti dana sudah dikembalikan.
-
-Saat langganan kedaluwarsa, bot dihentikan dan kuota CPU/RAM dilepas. Data tetap tersedia untuk perpanjangan, yang akan mengambil kuota lagi jika diperlukan. Operator dapat mengaktifkan penghapusan data yang sudah diarsipkan dengan mengisi `ZCLOUD_EXPIRED_RETENTION_DAYS` di `/opt/zcloud/.env` lalu menjalankan ulang installer. Nilai awal `0` menyimpan data arsip. Siapkan backup dan tentukan masa retensi sebelum mengaktifkan penghapusan otomatis.
+Perpanjangan menambah masa aktif. Upgrade menghitung selisih harga untuk seluruh sisa hari tanpa mengubah tanggal berakhir. Lihat [contoh biaya, reservasi, refund, dan retensi](docs/billing.md).
 
 ## Hubungkan WhatsApp
 
@@ -89,28 +134,6 @@ sudo docker compose exec -T api node apps/api/dist/reset-password-link.js pelang
 
 Kirim tautan kepada pemilik akun melalui kanal privat. Tautan berlaku 30 menit dan hanya bisa dipakai sekali. Kata sandi baru dimasukkan di web dan semua sesi login lama dicabut.
 
-## Pengujian
-
-Gunakan Node.js 24 dan pnpm versi yang tercantum di `package.json`. Jalankan seluruh pemeriksaan dari root repository:
-
-```bash
-pnpm install --frozen-lockfile
-pnpm build
-pnpm typecheck
-pnpm test
-```
-
-Sebagian test unit dan engine dapat berjalan tanpa PostgreSQL. Agar lifecycle API, checkout, webhook, race condition, dan provisioning ikut diuji, sediakan PostgreSQL khusus test lalu set `ZCLOUD_TEST_DATABASE_URL`. Test memakai schema acak untuk mengisolasi data pada setiap run dan menjalankan migrasi di schema tersebut. Schema test tertinggal di database khusus test setelah run, sehingga database itu sebaiknya hanya dipakai untuk pengujian. Jangan arahkan URL ini ke database deployment.
-
-```bash
-export ZCLOUD_TEST_DATABASE_URL='postgresql://zcloud_test:password@127.0.0.1:5432/zcloud_test'
-export DATABASE_URL="$ZCLOUD_TEST_DATABASE_URL"
-pnpm build
-pnpm test
-```
-
-Lifecycle API memakai PostgreSQL nyata, tetapi agent WhatsApp dan endpoint Midtrans/OAuth memakai fixture lokal. Hasilnya menguji logika integrasi, callback, otorisasi, retry, dan idempotensi tanpa menghubungi provider atau nomor WhatsApp sungguhan. Test storage memakai direktori sementara. CI menjalankan build dan test dengan PostgreSQL 16, serta test kuota project XFS pada runner Linux disposable dengan Docker. Test GitHub Actions tidak memasang atau mengubah deployment pelanggan.
-
 ## Login sosial dan grafik
 
 Pelanggan bisa memakai Google, GitHub, atau Discord setelah operator [mengonfigurasi provider OAuth dari panel admin](infra/security.md#login-google-github-dan-discord). Setiap provider bisa diaktifkan terpisah.
@@ -121,6 +144,20 @@ Panel admin menampilkan kapasitas fisik yang dilaporkan Docker, anggaran node un
 
 Buka **Akun** untuk mengganti kata sandi. Operator mengelola pendaftaran dan sesi pelanggan melalui **Panel Admin → Pengguna & Akses**. Installer memasang firewall khusus jaringan bot. Lihat [panduan keamanan VPS](infra/security.md) untuk verifikasi email, penerapan 2FA wajib, dan konfigurasi kuota disk.
 
-## Reset instalasi uji
+## Troubleshooting
 
-Untuk memulai ulang semua data pada deployment standar `/opt/zcloud`, jalankan `sudo bash reset-test.sh --yes` dari checkout. Perintah ini menghapus semua instance node dan sesi WhatsApp, database web termasuk akun admin dan pelanggan, langganan serta tagihan, konfigurasi deployment, dan sertifikat Caddy. File proyek bot di checkout tetap ada. Setelah reset selesai, jalankan `sudo bash install.sh` untuk membuat instalasi dan akun operator baru. Siapkan backup jika masih ada data yang dibutuhkan.
+| Gejala | Langkah pemeriksaan |
+|---|---|
+| Panel tidak terbuka | Periksa DNS dan port 80/443 untuk mode domain. Jalankan `sudo docker compose ps` dari direktori deployment untuk melihat status layanan. |
+| Operator tertahan di halaman aktivasi | Buat [token aktivasi](#aktivasi-2fa-operator) baru jika kedaluwarsa. Pastikan waktu ponsel tersinkron otomatis. |
+| Bot terhubung tetapi diam | Kirim `faq` dari nomor lain di chat pribadi, lalu cek log instance. |
+| Bot belum muncul setelah pembayaran | Cek invoice dan kapasitas node sebelum memesan ulang. Lihat [penanganan checkout](docs/billing.md#jika-checkout-bermasalah). |
+| Pool XFS gagal dibuat | Periksa ruang kosong dengan `df -h /var/lib`, dukungan loop device, dan [konfigurasi kuota](infra/security.md#firewall-dan-penyimpanan). |
+
+## Pengembangan
+
+Lihat [CONTRIBUTING.md](CONTRIBUTING.md) untuk versi Node.js, build, dan pengujian PostgreSQL terisolasi.
+
+## Lisensi
+
+zCloud menggunakan [Lisensi MIT](LICENSE).
