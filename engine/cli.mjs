@@ -1,3 +1,4 @@
+import { serviceStatus } from './service-status.mjs';
 import { createReadStream, mkdtempSync, rmSync } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { homedir, tmpdir } from 'node:os';
@@ -11,6 +12,7 @@ const help = `zCloud node engine (akses operator Docker)
   node set ID --cpu-milli NUM --memory-mib NUM
   node status
   node metrics
+  node service-status
   node bootstrap
   node rebind --yes
   plan set ID --cpu-milli NUM --memory-mib NUM
@@ -211,6 +213,10 @@ async function main(argv) {
         cpu_milli: node.cpu_milli - allocated.cpu_milli,
         memory_mib: node.memory_mib - allocated.memory_mib,
       } });
+    }
+    if (group === 'node' && action === 'service-status' && !raw.length) {
+      const rows = db.prepare("SELECT id, identity, desired, parked FROM instances WHERE runtime = 'whatsapp' AND desired != 'deleting'").all();
+      return console.log(JSON.stringify(serviceStatus(getNode(db), rows)));
     }
     if (group === 'node' && action === 'metrics' && !raw.length) {
       return show(collectUsage(getNode(db), db.prepare("SELECT id, identity FROM instances WHERE desired != 'deleting'").all()));

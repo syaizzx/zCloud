@@ -46,7 +46,21 @@ test('service reminders and disconnect alerts use verified recipients and dedupl
   t.after(() => smtp.close());
   const socket = join(dir, 'agent.sock');
   let state = 'connected';
-  const agent = createServer((req, res) => { req.resume(); res.end(JSON.stringify({ state })); });
+  let desired = 'running';
+  let container = 'running';
+  let available = true;
+  let calls = 0;
+  const agent = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    assert.deepEqual(JSON.parse(body), { action: 'service-status' });
+    calls++;
+    if (!available) { res.writeHead(503); res.end(); return; }
+    res.end(JSON.stringify({ node: 'qa', statuses: [
+      { identity: '1'.repeat(32), state, desired, container },
+      { identity: '2'.repeat(32), state: 'connected', desired: 'running', container: 'running' },
+    ] }));
+  });
   await new Promise(resolve => agent.listen(socket, resolve));
   t.after(() => agent.close());
   const url = new URL(database);
@@ -90,12 +104,36 @@ test('service reminders and disconnect alerts use verified recipients and dedupl
   state = 'logged_out';
   await tick(9);
   await tick(14);
+  await tick(365);
+  assert.equal(messages.length, 2);
+  await tick(366);
   assert.equal(messages.length, 3);
+  state = 'connected';
+  await tick(367);
+  available = false;
+  await assert.rejects(tick(730));
+  available = true;
+  container = 'exited';
+  desired = 'stopped';
+  await tick(731);
+  await tick(737);
+  assert.equal(messages.length, 3);
+  desired = 'running';
+  const second = await db.subscription.create({ data: { userId: user.id, planId: plan.id, status: 'ACTIVE', expiresAt: at(200 * 60) } });
+  await db.managedInstance.create({ data: { ownerId: user.id, subscriptionId: second.id, engineId: 'qa2',
+    engineIdentity: '2'.repeat(32), name: 'Bot QA2', runtime: 'whatsapp' } });
+  const before = calls;
+  await tick(738);
+  assert.equal(calls - before, 1);
+  assert.equal(messages.length, 3);
+  await Promise.all([tick(743), tick(743)]);
+  assert.equal(messages.length, 4);
+  assert.match(messages[3], /Container bot zCloud berhenti/);
   reject = true;
   await assert.rejects(tick(48 * 60));
   reject = false;
   await tick(48 * 60 + 1);
-  assert.equal(messages.length, 3);
-  await tick(48 * 60 + 11);
   assert.equal(messages.length, 4);
+  await tick(48 * 60 + 11);
+  assert.equal(messages.length, 5);
 });

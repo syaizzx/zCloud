@@ -40,7 +40,7 @@ export function agent<T>(action: string, target?: Target, options?: { method?: s
       response.on('error', reject);
       response.on('data', chunk => {
         result += chunk;
-        if (result.length > 256 * 1024) request.destroy(new Error('Respons agent terlalu besar.'));
+        if (result.length > (action === 'service-status' ? 4 * 1024 ** 2 : 256 * 1024)) request.destroy(new Error('Respons agent terlalu besar.'));
       });
       response.on('end', () => {
         if (response.statusCode !== 200) {

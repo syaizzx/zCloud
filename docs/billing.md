@@ -24,7 +24,16 @@ Dashboard dan Billing menampilkan pengingat sejak 72 jam sebelum masa aktif bera
 
 Dengan [SMTP aktif](../infra/security.md#smtp-dan-verifikasi-pelanggan), pelanggan aktif dengan email terverifikasi menerima pengingat pada sisa 72 jam dan 24 jam. Trial hanya menerima pengingat 24 jam. Jika pemeriksaan pertama terjadi dalam 24 jam terakhir, hanya pengingat terakhir yang dikirim.
 
-API memeriksa koneksi WhatsApp setiap menit selama langganan aktif. Jika status terputus atau keluar masih terdeteksi setelah lima menit, sistem mengirim satu peringatan. Status terhubung membuka kemungkinan peringatan untuk gangguan berikutnya. Bot yang belum dipasangkan atau agent yang tidak merespons tidak memicu peringatan ini.
+Setiap menit, API meminta satu ringkasan status dari agent node. Agent membaca inventaris Docker dan hasil healthcheck WhatsApp dalam kelompok hingga 100 container. Status yang ditampilkan dapat tertinggal hingga siklus healthcheck berikutnya.
+
+Jika gangguan masih terdeteksi setelah lima menit, pelanggan menerima salah satu peringatan berikut.
+
+- **WhatsApp terputus** ketika runtime melaporkan `disconnected` atau `logged_out`.
+- **Container berhenti** ketika bot seharusnya berjalan tetapi container hilang, keluar, mati, atau terus melakukan restart.
+
+Kedua jenis peringatan berbagi batas satu email per bot dalam enam jam. Gangguan yang sama tidak memicu pengiriman ulang setelah enam jam. Jika bot sempat pulih lalu kembali bermasalah, peringatan baru menunggu akhir jeda dan minimal lima menit sejak gangguan baru terdeteksi. Pengingat masa aktif terpisah dari batas ini.
+
+Bot yang sengaja dihentikan atau diarsipkan tidak memicu peringatan. Kegagalan membaca status agent dicatat di log API dan tidak dianggap sebagai kegagalan container. Pemeriksaan masa aktif tetap berjalan.
 
 Sistem menyimpan status pengiriman di PostgreSQL dan mencoba lagi setelah sepuluh menit jika SMTP gagal, selama kondisi masih berlaku. Jika SMTP sudah menerima email tetapi API berhenti sebelum mencatat keberhasilan, email bisa terkirim ulang.
 

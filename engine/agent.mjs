@@ -13,6 +13,7 @@ const actions = new Set(['status', 'stats', 'logs', 'start', 'stop', 'restart', 
 
 function requestArgs(input) {
   if (input.action === 'capacity') return ['node', 'status'];
+  if (input.action === 'service-status') return ['node', 'service-status'];
   if (input.action === 'metrics') return ['node', 'metrics'];
   if (input.action === 'list') return ['instance', 'list'];
   if (['provision', 'upgrade'].includes(input.action)) {
@@ -65,7 +66,7 @@ const server = createServer(async (request, response) => {
 
   try {
     const { stdout } = await run(process.execPath, ['--disable-warning=ExperimentalWarning', cli, ...args], {
-      timeout: 28_000, maxBuffer: 256 * 1024,
+      timeout: 28_000, maxBuffer: input.action === 'service-status' ? 4 * 1024 ** 2 : 256 * 1024,
       env: { ...process.env, ZCLOUD_INSTANCE_IDENTITY: input.identity ?? '', ZCLOUD_RAW_PAIRING: '1',
         ZCLOUD_ORDER_CPU: String(input.cpu ?? ''), ZCLOUD_ORDER_MEMORY: String(input.memory ?? ''), ZCLOUD_ORDER_STORAGE: String(input.storage ?? 1024) },
     });

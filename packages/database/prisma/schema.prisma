@@ -428,6 +428,7 @@ model LoginLimit {
 }
 
 model ServiceNotice {
+  recovered Boolean @default(false)
   id String @id
   firstSeen DateTime @default(now())
   retryAt DateTime
