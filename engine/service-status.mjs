@@ -28,7 +28,7 @@ export function serviceStatus(node, rows, run = docker) {
   for (const row of rows) {
     const item = ids.get(row.id);
     const result = { identity: row.identity, desired: row.parked ? 'stopped' : row.desired,
-      container: item ? 'unknown' : 'missing', state: null };
+      container: item ? 'unknown' : 'missing', health: null, state: null };
     statuses.push(result);
     if (item && item.name === resources(node, row).name && result.desired === 'running') pending.set(item.id, result);
   }
@@ -42,6 +42,7 @@ export function serviceStatus(node, rows, run = docker) {
       const result = pending.get(id);
       if (!result) continue;
       result.container = status;
+      result.health = health === 'none' ? null : health;
       if (status === 'running' && health === 'healthy') result.state = parseState(raw);
     }
   }

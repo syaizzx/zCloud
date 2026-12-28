@@ -18,6 +18,7 @@ test('node inventory batches Docker inspection and exposes only known WhatsApp s
       const i = Number.parseInt(id, 16);
       if (i === 0) return id + ' exited none ""';
       if (i === 1) return id + ' running healthy "malformed"';
+      if (i === 4) return id + ' running unhealthy "private"';
       const data = JSON.stringify({ state: i === 2 ? 'unexpected' : 'connected', extra: 'private' });
       return id + ' running healthy ' + JSON.stringify(data);
     }).join('\n');
@@ -28,6 +29,9 @@ test('node inventory batches Docker inspection and exposes only known WhatsApp s
   assert.equal(result.statuses[1].state, null);
   assert.equal(result.statuses[2].state, null);
   assert.equal(result.statuses[3].state, 'connected');
+  assert.equal(result.statuses[4].container, 'running');
+  assert.equal(result.statuses[4].health, 'unhealthy');
+  assert.equal(result.statuses[4].state, null);
   assert.equal(result.statuses[203].desired, 'stopped');
   assert.equal(result.statuses[204].container, 'missing');
   assert.ok(!JSON.stringify(result).includes('private'));

@@ -29,6 +29,7 @@ Setiap menit, API meminta satu ringkasan status dari agent node. Agent membaca i
 Jika gangguan masih terdeteksi setelah lima menit, pelanggan menerima salah satu peringatan berikut.
 
 - **WhatsApp terputus** ketika runtime melaporkan `disconnected` atau `logged_out`.
+- **Bot tidak merespons** ketika container masih berjalan tetapi healthcheck Docker berstatus `unhealthy`. Status `starting` tidak memicu peringatan.
 - **Container berhenti** ketika bot seharusnya berjalan tetapi container hilang, keluar, mati, atau terus melakukan restart.
 
 Kedua jenis peringatan berbagi batas satu email per bot dalam enam jam. Gangguan yang sama tidak memicu pengiriman ulang setelah enam jam. Jika bot sempat pulih lalu kembali bermasalah, peringatan baru menunggu akhir jeda dan minimal lima menit sejak gangguan baru terdeteksi. Pengingat masa aktif terpisah dari batas ini.

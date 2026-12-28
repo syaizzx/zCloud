@@ -48,6 +48,7 @@ test('service reminders and disconnect alerts use verified recipients and dedupl
   let state = 'connected';
   let desired = 'running';
   let container = 'running';
+  let health = 'healthy';
   let available = true;
   let calls = 0;
   const agent = createServer(async (req, res) => {
@@ -57,7 +58,7 @@ test('service reminders and disconnect alerts use verified recipients and dedupl
     calls++;
     if (!available) { res.writeHead(503); res.end(); return; }
     res.end(JSON.stringify({ node: 'qa', statuses: [
-      { identity: '1'.repeat(32), state, desired, container },
+      { identity: '1'.repeat(32), state, desired, container, health },
       { identity: '2'.repeat(32), state: 'connected', desired: 'running', container: 'running' },
     ] }));
   });
@@ -129,11 +130,22 @@ test('service reminders and disconnect alerts use verified recipients and dedupl
   await Promise.all([tick(743), tick(743)]);
   assert.equal(messages.length, 4);
   assert.match(messages[3], /Container bot zCloud berhenti/);
+  container = 'running';
+  await tick(744);
+  health = 'unhealthy';
+  state = null;
+  await tick(1104);
+  await tick(1108);
+  assert.equal(messages.length, 4);
+  await tick(1109);
+  await tick(1110);
+  assert.equal(messages.length, 5);
+  assert.match(messages[4], /Bot zCloud tidak merespons/);
   reject = true;
   await assert.rejects(tick(48 * 60));
   reject = false;
   await tick(48 * 60 + 1);
-  assert.equal(messages.length, 4);
-  await tick(48 * 60 + 11);
   assert.equal(messages.length, 5);
+  await tick(48 * 60 + 11);
+  assert.equal(messages.length, 6);
 });

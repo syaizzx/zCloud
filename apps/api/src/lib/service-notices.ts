@@ -10,7 +10,7 @@ const minute = 60_000;
 const hour = 60 * minute;
 const offlineDelay = 5 * minute;
 const cooldown = 6 * hour;
-type BotStatus = { identity: string; desired: string; container: string; state: string | null };
+type BotStatus = { identity: string; desired: string; container: string; health?: string | null; state: string | null };
 type NodeSnapshot = { node: string; statuses: BotStatus[] };
 const failedContainers = new Set(['missing', 'dead', 'exited', 'restarting']);
 
@@ -82,7 +82,8 @@ export async function checkServiceNotices(now = new Date()) {
       const id = 'offline:' + bot.id;
       const status = statuses?.get(bot.engineIdentity);
       if (!status) continue;
-      if (status.desired === 'stopped' || (status.container === 'running' &&
+      const unhealthy = status.container === 'running' && status.health === 'unhealthy';
+      if (status.desired === 'stopped' || (!unhealthy && status.container === 'running' &&
           ['connected', 'unpaired', 'pairing'].includes(status.state ?? ''))) {
         recovered.push(id);
         continue;
@@ -91,10 +92,11 @@ export async function checkServiceNotices(now = new Date()) {
       const crashed = failedContainers.has(status.container);
       const offline = status.container === 'running' &&
         (status.state === 'disconnected' || status.state === 'logged_out');
-      if (crashed || offline) {
+      if (crashed || unhealthy || offline) {
         await deliver(id, now, sub.user.email,
-          crashed ? 'Container bot zCloud berhenti' : 'WhatsApp bot zCloud terputus',
+          crashed ? 'Container bot zCloud berhenti' : unhealthy ? 'Bot zCloud tidak merespons' : 'WhatsApp bot zCloud terputus',
           crashed ? `${bot.name} seharusnya berjalan, tetapi container tidak aktif. Periksa log dan status instance di panel.`
+            : unhealthy ? `${bot.name} masih berjalan, tetapi pemeriksaan kesehatan gagal. Periksa log dan status instance di panel.`
             : `${bot.name} belum terhubung kembali. Periksa koneksi WhatsApp dan tautkan ulang jika diperlukan.`,
           '/instances/' + bot.id, offlineDelay).catch(() => { failures++; });
       }
