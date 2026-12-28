@@ -7,7 +7,7 @@ zCloud menyediakan panel web untuk menjalankan bot WhatsApp. Operator memasang p
 Gunakan VPS Ubuntu 24.04 dengan Git. Untuk membuka panel dari HP, siapkan domain yang mengarah ke IP VPS dan buka port TCP 80 dan 443.
 
 ```bash
-git clone --branch feat/roadmap-web-postgres https://github.com/syaizzx/zCloud.git
+git clone https://github.com/syaizzx/zCloud.git
 cd zCloud
 sudo bash install.sh
 ```
