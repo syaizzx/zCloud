@@ -1,34 +1,146 @@
 services:
-  web:
-    build: .
+  postgres:
+    image: postgres:16-alpine
     restart: unless-stopped
     init: true
-    read_only: true
+    security_opt: [no-new-privileges:true]
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:-zcloud}"
+      POSTGRES_USER: "${POSTGRES_USER:-zcloud}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD wajib diisi di .env}"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    networks:
+      - internal
+    mem_limit: 512m
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"${POSTGRES_USER:-zcloud}\" -d \"${POSTGRES_DB:-zcloud}\""]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+  agent:
+    build:
+      context: .
+      dockerfile: engine/Dockerfile
+    restart: unless-stopped
+    init: true
+    security_opt: [no-new-privileges:true]
+    network_mode: none
+    pids_limit: 64
+    mem_limit: 160m
+    environment:
+      ZCLOUD_AGENT_SOCKET: /run/zcloud-agent/agent.sock
+      ZCLOUD_AGENT_GROUP: "1000"
+      ZCLOUD_STATE_DIR: /var/lib/zcloud-engine
+      ZCLOUD_STORAGE_BUDGET_MIB: "${ZCLOUD_STORAGE_BUDGET_MIB:-}"
+      ZCLOUD_XFS_STORAGE_DIR: "${ZCLOUD_XFS_STORAGE_DIR:-}"
+    volumes:
+      - "${ZCLOUD_AGENT_DIR:-./.agent}:/run/zcloud-agent"
+      - "${ZCLOUD_STATE_DIR:-./.engine}:/var/lib/zcloud-engine"
+      - "${ZCLOUD_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock"
+    healthcheck:
+      test: ["CMD", "node", "-e", "const r=require('node:http').get({socketPath:process.env.ZCLOUD_AGENT_SOCKET,path:'/healthz',timeout:2000},s=>{s.resume();if(s.statusCode!==200)process.exitCode=1}); r.on('timeout',()=>r.destroy()); r.on('error',()=>{process.exitCode=1})"]
+      interval: 5s
+      timeout: 3s
+      retries: 8
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    init: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    mem_limit: 128m
-    pids_limit: 64
+    mem_limit: 256m
+    pids_limit: 96
+    depends_on:
+      agent:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    environment:
+      API_PORT: "4000"
+      API_HOST: "0.0.0.0"
+      NODE_ENV: "${NODE_ENV:-production}"
+      ZCLOUD_AUTH_ENCRYPTION_KEY: "${ZCLOUD_AUTH_ENCRYPTION_KEY:-}"
+      ZCLOUD_TRUST_CADDY: "true"
+      ZCLOUD_SMTP_URL: "${ZCLOUD_SMTP_URL:-}"
+      ZCLOUD_REQUIRE_VERIFIED_EMAIL: "${ZCLOUD_REQUIRE_VERIFIED_EMAIL:-false}"
+      ZCLOUD_MAIL_FROM: "${ZCLOUD_MAIL_FROM:-}"
+      ZCLOUD_OAUTH_GOOGLE_CLIENT_ID: "${ZCLOUD_OAUTH_GOOGLE_CLIENT_ID:-}"
+      ZCLOUD_OAUTH_GOOGLE_CLIENT_SECRET: "${ZCLOUD_OAUTH_GOOGLE_CLIENT_SECRET:-}"
+      ZCLOUD_OAUTH_GITHUB_CLIENT_ID: "${ZCLOUD_OAUTH_GITHUB_CLIENT_ID:-}"
+      ZCLOUD_OAUTH_GITHUB_CLIENT_SECRET: "${ZCLOUD_OAUTH_GITHUB_CLIENT_SECRET:-}"
+      ZCLOUD_OAUTH_DISCORD_CLIENT_ID: "${ZCLOUD_OAUTH_DISCORD_CLIENT_ID:-}"
+      ZCLOUD_OAUTH_DISCORD_CLIENT_SECRET: "${ZCLOUD_OAUTH_DISCORD_CLIENT_SECRET:-}"
+      ZCLOUD_AUTH_ORIGIN: "${ZCLOUD_AUTH_ORIGIN:-}"
+      ZCLOUD_MIDTRANS_SERVER_KEY: "${ZCLOUD_MIDTRANS_SERVER_KEY:-}"
+      ZCLOUD_MIDTRANS_PRODUCTION: "${ZCLOUD_MIDTRANS_PRODUCTION:-false}"
+      ZCLOUD_EXPIRED_RETENTION_DAYS: "${ZCLOUD_EXPIRED_RETENTION_DAYS:-0}"
+      ZCLOUD_AGENT_SOCKET: "/run/zcloud-agent/agent.sock"
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-zcloud}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-zcloud}?schema=public"
+    volumes:
+      - "${ZCLOUD_AGENT_DIR:-./.agent}:/run/zcloud-agent:ro"
+    networks:
+      - default
+      - internal
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/healthz',{signal:AbortSignal.timeout(2000)}).then(r=>{if(!r.ok) process.exitCode=1}).catch(()=>{process.exitCode=1})"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/healthz',{signal:AbortSignal.timeout(2000)}).then(r=>{if(!r.ok) process.exitCode=1}).catch(()=>{process.exitCode=1})"]
       interval: 5s
       timeout: 3s
       retries: 5
-      start_period: 5s
+      start_period: 10s
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    restart: unless-stopped
+    init: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 384m
+    pids_limit: 128
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      PORT: "3000"
+      NODE_ENV: "${NODE_ENV:-production}"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/',{signal:AbortSignal.timeout(2000)}).then(r=>{if(!r.ok) process.exitCode=1}).catch(()=>{process.exitCode=1})"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
   proxy:
     image: caddy:2.10.2-alpine
     restart: unless-stopped
     depends_on:
+      api:
+        condition: service_healthy
       web:
         condition: service_healthy
     environment:
       ZCLOUD_SITE: "${ZCLOUD_SITE:-:80}"
-      NO_PROXY: "web,localhost,127.0.0.1,${NO_PROXY:-}"
+      NO_PROXY: "web,api,localhost,127.0.0.1,${NO_PROXY:-}"
     ports:
       - "${ZCLOUD_BIND:-127.0.0.1}:${ZCLOUD_HTTP_PORT:-3000}:80"
     volumes:
       - ./infra/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
+
+networks:
+  internal:
+    internal: true
+
 volumes:
+  pg_data:
   caddy_data:
   caddy_config:

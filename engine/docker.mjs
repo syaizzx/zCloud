@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 
 export const MIB = 1024 ** 2;
@@ -49,6 +50,28 @@ export function resources(node, row) {
   return { name, volume: `${name}-session`, network: `${name}-net`, filters, labels };
 }
 
+export function collectUsage(node, rows) {
+  requireNodeEngine(node);
+  const identities = new Map(rows.map(row => [resources(node, row).name, row.identity]));
+  const active = docker(['container', 'ls', '--filter', `label=${ownerLabel}=${node.scope}`, '--format', '{{.Names}}']);
+  const names = active ? active.split('\n').filter(name => identities.has(name)) : [];
+  const samples = [];
+  for (let start = 0; start < names.length; start += 100) {
+    const output = docker(['container', 'stats', '--no-stream', '--format', '{{json .}}', ...names.slice(start, start + 100)]);
+    for (const line of output.split('\n').filter(Boolean)) {
+      const { Name, CPUPerc, MemUsage } = JSON.parse(line);
+      const cpuMilli = /^\d+(?:\.\d+)?%$/.test(CPUPerc) ? Number.parseFloat(CPUPerc) * 10 : NaN;
+      const used = /^(\d+(?:\.\d+)?)\s*(B|[kKMGT]i?B)\s*(?:\/|$)/.exec(MemUsage);
+      const units = { B: 1, kB: 1e3, KB: 1e3, MB: 1e6, GB: 1e9, TB: 1e12, KiB: 1024, MiB: MIB, GiB: 1024 ** 3, TiB: 1024 ** 4 };
+      const identity = identities.get(Name);
+      if (identity && used && units[used[2]] && Number.isFinite(cpuMilli)) {
+        samples.push({ identity, cpuMilli, memoryMiB: Number(used[1]) * units[used[2]] / MIB });
+      }
+    }
+  }
+  return { running: names.length, samples };
+}
+
 export function containerId(resource) {
   const result = docker(['container', 'ls', '--all', ...resource.filters, '--format', '{{.ID}}']);
   if (result.includes('\n')) throw new Error('Lebih dari satu container ditemukan untuk instance ini.');
@@ -75,23 +98,59 @@ function assertOwned(kind, name, node, row) {
   return true;
 }
 
-export function applyDesired(node, row, sessionKey) {
+export function configureDisk(action, volume, row) {
+  const root = process.env.ZCLOUD_XFS_STORAGE_DIR;
+  if (!root || !/^\/[-a-zA-Z0-9_.\/]+$/.test(root) || root.split('/').some(part => part === '..')) {
+    throw new Error('Direktori kuota XFS belum dikonfigurasi.');
+  }
+  docker(['run', '--rm', '--network', 'none', '--cap-drop', 'ALL',
+    '--cap-add', 'SYS_ADMIN', '--cap-add', 'CHOWN', '--cap-add', 'DAC_OVERRIDE', '--cap-add', 'FOWNER',
+    '--security-opt', 'no-new-privileges', '--mount', `type=bind,source=${root},target=/storage`,
+    'zcloud-quota:local', action, ...(row ? [volume, String(row.storage_project), String(row.storage_mib)] : [])]);
+  return root;
+}
+
+export function prepareSessionVolume(node, row) {
+  const resource = resources(node, row);
+  const exists = assertOwned('volume', resource.volume, node, row);
+  const volumeOptions = [];
+  if (row.storage_project) {
+    const root = configureDisk(exists ? 'verify' : 'create', resource.volume, row);
+    const device = `${root}/${resource.volume}`;
+    if (exists) {
+      const options = JSON.parse(docker(['volume', 'inspect', resource.volume, '--format', '{{json .Options}}']));
+      if (options?.device !== device) throw new Error('Volume instance tidak terpasang pada penyimpanan terkuota.');
+    }
+    volumeOptions.push('--opt', 'type=none', '--opt', 'o=bind', '--opt', `device=${device}`);
+  }
+  if (!exists) docker(['volume', 'create', ...resource.labels, ...volumeOptions, resource.volume]);
+  return resource.volume;
+}
+
+export function applyDesired(node, row, sessionKey, imageId) {
   const resource = resources(node, row);
   let id = containerId(resource);
   if (row.desired === 'deleting') {
     if (id) docker(['container', 'rm', '--force', id]);
     if (assertOwned('volume', resource.volume, node, row)) docker(['volume', 'rm', resource.volume]);
+    if (row.storage_project) configureDisk('delete', resource.volume, row);
     if (assertOwned('network', resource.network, node, row)) docker(['network', 'rm', resource.network]);
     return { status: 'deleted' };
   }
+  if (row.parked) {
+    if (id) {
+      docker(['container', 'stop', '--timeout', '8', id]);
+      docker(['container', 'rm', id]);
+    }
+    return { status: 'parked' };
+  }
   if (!id && row.desired === 'running') {
     if (row.runtime === 'whatsapp' && !sessionKey) throw new Error('Kunci sesi instance tidak tersedia.');
-    const image = docker(['image', 'inspect', runtimeImage(row.runtime), '--format', '{{.Id}}']);
-    if (!assertOwned('volume', resource.volume, node, row)) {
-      docker(['volume', 'create', ...resource.labels, resource.volume]);
-    }
+    const image = imageId ?? docker(['image', 'inspect', runtimeImage(row.runtime), '--format', '{{.Id}}']);
+    prepareSessionVolume(node, row);
     if (!assertOwned('network', resource.network, node, row)) {
-      docker(['network', 'create', ...resource.labels, resource.network]);
+      const bridge = 'zcb' + createHash('sha256').update(resource.network).digest('hex').slice(0, 12);
+      docker(['network', 'create', '--ipv6=false', '--opt', `com.docker.network.bridge.name=${bridge}`, ...resource.labels, resource.network]);
     }
     const secretEnv = sessionKey ? { ...process.env, ZCLOUD_SESSION_KEY: sessionKey } : process.env;
     const envFlags = sessionKey ? ['--env', 'ZCLOUD_SESSION_KEY'] : [];
@@ -113,4 +172,36 @@ export function applyDesired(node, row, sessionKey) {
     docker(['container', 'stop', '--timeout', '8', id]);
   }
   return inspectContainer(id);
+}
+
+export function replaceRuntime(node, row, sessionKey, nextImage) {
+  const resource = resources(node, row);
+  const oldContainer = containerId(resource);
+  if (row.parked || row.desired === 'deleting' || !oldContainer) return;
+  const previousImage = docker(['container', 'inspect', oldContainer, '--format', '{{.Image}}']);
+  if (previousImage === nextImage) return;
+  docker(['container', 'stop', '--timeout', '8', oldContainer]);
+  docker(['container', 'rm', oldContainer]);
+  if (row.desired === 'stopped') return;
+
+  try {
+    const started = applyDesired(node, row, sessionKey, nextImage);
+    const wait = new Int32Array(new SharedArrayBuffer(4));
+    const deadline = Date.now() + 30_000;
+    do {
+      const observed = inspectContainer(started.id);
+      if (observed.status === 'running' && observed.health === 'healthy') return;
+      if (observed.status !== 'running' || observed.health === 'unhealthy') break;
+      Atomics.wait(wait, 0, 0, 1000);
+    } while (Date.now() < deadline);
+    throw new Error('Image baru tidak sehat.');
+  } catch (error) {
+    const replacement = containerId(resource);
+    if (replacement) {
+      docker(['container', 'stop', '--timeout', '8', replacement]);
+      docker(['container', 'rm', replacement]);
+    }
+    applyDesired(node, row, sessionKey, previousImage);
+    throw error;
+  }
 }

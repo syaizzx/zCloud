@@ -6,16 +6,19 @@ fail() { printf 'zCloud: %s\n' "$*" >&2; exit 1; }
 
 usage() {
   cat <<'HELP'
-Pemakaian: bash install.sh [--dir DIR] [--port PORT] [--public-ip] [--domain DOMAIN]
+Pemakaian: bash install.sh [--dir DIR] [--port PORT] [--public-ip] [--domain DOMAIN] [--midtrans-key-file FILE] [--non-interactive]
 
   --dir DIR        Folder deployment (default /opt/zcloud).
   --port PORT      Port HTTP (default 3000). Akses lokal secara default.
   --public-ip      Buka akses HTTP lewat IP VPS. Bisa dipakai bersama --port.
   --domain DOMAIN  Domain publik untuk HTTPS. Gunakan port 80 dan 443.
+  --midtrans-key-file FILE  Baca Server Key Midtrans dari file privat (opsional).
+  --non-interactive        Gunakan opsi dan nilai bawaan tanpa prompt.
   --help           Tampilkan bantuan.
 
-Installer memakai Docker Compose yang tersedia. Di Ubuntu 24.04, jalankan
-dengan sudo untuk memasang Docker otomatis jika diperlukan. Untuk HTTPS,
+Jalankan dengan sudo di Ubuntu 24.04. Installer menyiapkan Docker, web,
+database, akun operator, agent, dan image WhatsApp. Terminal akan meminta
+mode akses dan kredensial operator pada instalasi pertama. Untuk HTTPS,
 arahkan DNS ke VPS dan buka 80/443 sebelum menjalankan installer.
 HELP
 }
@@ -25,31 +28,45 @@ install_dir=/opt/zcloud
 domain=''
 port=''
 public_ip=false
+local_access=false
+midtrans_file=''
+non_interactive=false
 while (($#)); do
   case "$1" in
-    --dir|--port|--domain)
+    --dir|--port|--domain|--midtrans-key-file)
       (($# >= 2)) && [[ -n "$2" && "$2" != --* ]] || fail "Nilai untuk $1 diperlukan."
       case "$1" in
         --dir) install_dir=$2 ;;
         --port) port=$2 ;;
         --domain) domain=${2,,} ;;
+        --midtrans-key-file) midtrans_file=$2 ;;
       esac
       shift 2
       ;;
     --public-ip) public_ip=true; shift ;;
+    --non-interactive) non_interactive=true; shift ;;
     --help|-h) usage; exit 0 ;;
     *) fail "Opsi tidak dikenal: $1" ;;
   esac
 done
 
+valid_domain() {
+  local pattern='^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$'
+  [[ ${#1} -le 253 && "$1" =~ $pattern ]]
+}
+
+valid_port() {
+  [[ "$1" =~ ^[1-9][0-9]{0,4}$ ]] && (($1 <= 65535))
+}
+
 if [[ -n "$domain" ]]; then
   [[ -z "$port" && "$public_ip" == false ]] || fail 'Pilih --domain atau mode HTTP dengan --port dan/atau --public-ip.'
-  domain_pattern='^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$'
-  [[ ${#domain} -le 253 && "$domain" =~ $domain_pattern ]] || fail 'Masukkan domain publik yang valid.'
+  valid_domain "$domain" || fail 'Masukkan domain publik yang valid.'
 elif [[ -n "$port" ]]; then
-  [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && ((port <= 65535)) || fail 'Port harus antara 1 dan 65535.'
+  valid_port "$port" || fail 'Port harus antara 1 dan 65535.'
 fi
 
+((EUID == 0)) || fail 'Jalankan dengan sudo agar installer dapat menyiapkan Docker dan agent.'
 [[ -f "$source_dir/compose.yml" ]] || fail 'Jalankan installer dari checkout atau arsip repositori zCloud.'
 mkdir -p -- "$install_dir" || fail "Tidak dapat menulis ke $install_dir. Gunakan sudo atau --dir."
 install_dir=$(cd -- "$install_dir" && pwd -P)
@@ -60,6 +77,81 @@ flock -n 9 || fail 'Instalasi lain sedang berjalan.'
 if [[ "$source_dir" != "$install_dir" && ! -f "$install_dir/.zcloud-install" ]]; then
   existing=$(find "$install_dir" -mindepth 1 -maxdepth 1 ! -name .install.lock -print -quit)
   [[ -z "$existing" ]] || fail "Folder $install_dir sudah berisi file. Pilih folder deployment lain."
+fi
+
+env_file="$install_dir/.env"
+admin_file="$install_dir/admin.credentials"
+pending_admin="$install_dir/.zcloud-admin-setup"
+admin_email=''
+admin_password=''
+
+prompt_access() {
+  local mode input default_mode=1
+  if [[ -f "$env_file" ]]; then
+    default_mode=0
+    printf '  0) Pakai pengaturan akses sebelumnya\n'
+  fi
+  printf '  1) Lokal — HTTP loopback, termasuk panel\n'
+  printf '  2) Domain publik — HTTPS, termasuk panel\n'
+  printf '  3) IPv4 publik — landing page HTTP\n'
+  while true; do
+    read -r -p "Pilih mode akses [$default_mode]: " mode || fail 'Pengaturan dibatalkan.'
+    case "${mode:-$default_mode}" in
+      0) if [[ "$default_mode" == 0 ]]; then return; fi ;;
+      1) local_access=true; break ;;
+      2)
+        while true; do
+          read -r -p 'Domain publik (contoh panel.example.com): ' input || fail 'Pengaturan dibatalkan.'
+          if valid_domain "${input,,}"; then break; fi
+          printf 'Masukkan nama domain tanpa https:// atau path.\n'
+        done
+        domain=${input,,}
+        printf 'Pastikan DNS mengarah ke VPS dan port 80/443 terbuka.\n'
+        return
+        ;;
+      3) public_ip=true; break ;;
+    esac
+    printf 'Pilih salah satu mode yang tersedia.\n'
+  done
+  while true; do
+    read -r -p 'Port HTTP [3000]: ' input || fail 'Pengaturan dibatalkan.'
+    port=${input:-3000}
+    if valid_port "$port"; then return; fi
+    printf 'Port harus antara 1 dan 65535.\n'
+  done
+}
+
+prompt_admin() {
+  local confirmation email_pattern='^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$'
+  set +x
+  printf '\nBuat akun Panel Admin\n'
+  while true; do
+    read -r -p 'Email admin: ' admin_email || fail 'Pengaturan dibatalkan.'
+    if [[ ${#admin_email} -le 254 && "$admin_email" =~ $email_pattern ]]; then break; fi
+    printf 'Masukkan alamat email yang valid.\n'
+  done
+  while true; do
+    IFS= read -rs -p 'Kata sandi admin (12–128 karakter): ' admin_password || fail 'Pengaturan dibatalkan.'
+    printf '\n'
+    if ((${#admin_password} < 12 || ${#admin_password} > 128)); then
+      printf 'Gunakan kata sandi 12–128 karakter.\n'
+      continue
+    fi
+    IFS= read -rs -p 'Ulangi kata sandi: ' confirmation || fail 'Pengaturan dibatalkan.'
+    printf '\n'
+    if [[ "$admin_password" == "$confirmation" ]]; then return; fi
+    printf 'Kata sandi tidak cocok. Coba lagi.\n'
+  done
+}
+
+if ! "$non_interactive" && [[ -t 0 && -t 2 ]]; then
+  if [[ ! -f "$env_file" ]] || ! grep -q '^POSTGRES_PASSWORD=.' "$env_file"; then
+    printf '\nPengaturan awal zCloud\n'
+    if [[ -z "$domain" && -z "$port" && "$public_ip" == false ]]; then prompt_access; fi
+    if [[ ! -f "$admin_file" ]]; then prompt_admin; fi
+  elif [[ -f "$pending_admin" && ! -f "$admin_file" ]]; then
+    prompt_admin
+  fi
 fi
 
 if ! command -v docker >/dev/null || ! docker compose version >/dev/null 2>&1 || ! command -v curl >/dev/null; then
@@ -81,53 +173,114 @@ if ! command -v docker >/dev/null || ! docker compose version >/dev/null 2>&1 ||
   apt-get install -y --no-remove "${packages[@]}"
 fi
 
+if [[ -d /run/systemd/system ]] && systemctl list-unit-files docker.service --no-legend | grep -q '^docker.service'; then
+  systemctl enable --now docker.service >/dev/null
+fi
+docker_host=${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}')}
+[[ "$docker_host" == unix:///* && -S "${docker_host#unix://}" ]] ||
+  fail 'Installer memerlukan Docker Engine lokal melalui soket Unix.'
+docker_socket=${docker_host#unix://}
 docker info --format '{{.ServerVersion}}' >/dev/null || fail 'Docker Engine tidak dapat diakses. Pastikan daemon berjalan dan akun ini punya akses.'
 docker compose version >/dev/null || fail 'Docker Compose v2 tidak tersedia.'
 
-env_file="$install_dir/.env"
+agent_dir="$install_dir/.agent"
+state_dir=${ZCLOUD_STATE_DIR:-}
+if [[ -z "$state_dir" && -f "$env_file" ]]; then
+  state_dir=$(sed -n 's/^ZCLOUD_STATE_DIR=//p' "$env_file")
+fi
+state_dir=${state_dir:-${XDG_STATE_HOME:-$HOME/.local/state}/zcloud}
+if [[ "$state_dir" != /* ]]; then state_dir="$PWD/$state_dir"; fi
+site=:80
+bind=127.0.0.1
+current_port=3000
 if [[ -f "$env_file" ]]; then
   site=$(sed -n 's/^ZCLOUD_SITE=//p' "$env_file")
-  current_port=$(sed -n 's/^ZCLOUD_HTTP_PORT=//p' "$env_file")
   bind=$(sed -n 's/^ZCLOUD_BIND=//p' "$env_file")
-  if [[ -n "$domain" && "$domain" != "$site" ]] || [[ -n "$port" && "$port" != "$current_port" ]]; then
-    fail "Konfigurasi sudah tersimpan di $env_file. Pilih nilai yang sama untuk menjalankan ulang installer."
-  fi
-  if "$public_ip"; then
-    [[ "$site" == :80 ]] || fail '--public-ip hanya berlaku untuk instalasi HTTP.'
-    if [[ "$bind" != 0.0.0.0 ]]; then
-      bind=0.0.0.0
-      config=$(mktemp "$install_dir/.env.XXXXXX")
-      sed '/^ZCLOUD_BIND=/d' "$env_file" > "$config"
-      printf 'ZCLOUD_BIND=%s\n' "$bind" >> "$config"
-      mv -- "$config" "$env_file"
-    fi
-  fi
-else
-  site=:80
-  bind=127.0.0.1
-  current_port=${port:-3000}
-  if "$public_ip"; then bind=0.0.0.0; fi
-  if [[ -n "$domain" ]]; then
-    site=$domain
-    bind=0.0.0.0
-    current_port=80
-  fi
-  config=$(mktemp "$install_dir/.env.XXXXXX")
-  printf 'ZCLOUD_SITE=%s\nZCLOUD_BIND=%s\nZCLOUD_HTTP_PORT=%s\n' "$site" "$bind" "$current_port" > "$config"
-  touch "$install_dir/.zcloud-install"
-  mv -- "$config" "$env_file"
+  current_port=$(sed -n 's/^ZCLOUD_HTTP_PORT=//p' "$env_file")
 fi
 
+if [[ -n "$domain" ]]; then
+  site=$domain
+  bind=0.0.0.0
+  current_port=80
+elif "$public_ip" || [[ -n "$port" ]]; then
+  if [[ "$site" != :80 ]]; then
+    site=:80
+    bind=127.0.0.1
+    current_port=3000
+  fi
+  current_port=${port:-$current_port}
+  if "$public_ip"; then bind=0.0.0.0; fi
+  if "$local_access"; then bind=127.0.0.1; fi
+fi
+
+auth_origin=''
+if [[ "$site" != :80 ]]; then
+  auth_origin="https://$site"
+elif [[ "$bind" == 127.0.0.1 ]]; then
+  auth_origin="http://127.0.0.1:$current_port"
+fi
+
+if [[ -n "$midtrans_file" ]]; then
+  [[ "$auth_origin" == https://* ]] || fail 'Aktivasi Midtrans memerlukan --domain dengan HTTPS.'
+  [[ -f "$midtrans_file" ]] || fail 'File Server Key Midtrans tidak ditemukan.'
+  midtrans_key=$(<"$midtrans_file")
+  [[ "$midtrans_key" =~ ^(SB-)?Mid-server-[A-Za-z0-9_-]+$ ]] || fail 'Format Server Key Midtrans tidak valid.'
+  midtrans_production=true
+  if [[ "$midtrans_key" == SB-* ]]; then midtrans_production=false; fi
+fi
+
+install -d -m 0750 -o root -g 1000 "$agent_dir"
+if [[ ! -d "$state_dir" ]]; then install -d -m 0700 "$state_dir"; fi
+
+config=$(mktemp "$install_dir/.env.XXXXXX")
+trap 'rm -f -- "$config"' EXIT
+if [[ -f "$env_file" ]]; then
+  sed '/^ZCLOUD_\(SITE\|BIND\|HTTP_PORT\|AUTH_ORIGIN\|AGENT_DIR\|STATE_DIR\|DOCKER_SOCKET\)=/d' "$env_file" > "$config"
+fi
+if ! grep -q '^POSTGRES_PASSWORD=.' "$config"; then
+  pg_password=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
+  printf 'POSTGRES_PASSWORD=%s\n' "$pg_password" >> "$config"
+fi
+if ! grep -q '^ZCLOUD_AUTH_ENCRYPTION_KEY=.' "$config"; then
+  printf 'ZCLOUD_AUTH_ENCRYPTION_KEY=%s\n' "$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')" >> "$config"
+fi
+printf 'ZCLOUD_SITE=%s\nZCLOUD_BIND=%s\nZCLOUD_HTTP_PORT=%s\nZCLOUD_AUTH_ORIGIN=%s\n'   "$site" "$bind" "$current_port" "$auth_origin" >> "$config"
+printf 'ZCLOUD_AGENT_DIR=%s\nZCLOUD_STATE_DIR=%s\nZCLOUD_DOCKER_SOCKET=%s\n' "$agent_dir" "$state_dir" "$docker_socket" >> "$config"
+if [[ -n "$midtrans_file" ]]; then
+  sed -i '/^ZCLOUD_MIDTRANS_\(SERVER_KEY\|PRODUCTION\)=/d' "$config"
+  printf 'ZCLOUD_MIDTRANS_SERVER_KEY=%s\nZCLOUD_MIDTRANS_PRODUCTION=%s\n' "$midtrans_key" "$midtrans_production" >> "$config"
+  unset midtrans_key
+fi
+configured=$(sed -n 's/^ZCLOUD_XFS_STORAGE_DIR=//p' "$config")
+storage_dir=$(bash "$source_dir/infra/setup-storage.sh" "$install_dir" "$configured")
+budget=$(df -Pm "$storage_dir" | awk 'END {print int($2*0.9)}')
+[[ "$budget" =~ ^[1-9][0-9]*$ ]] || fail 'Kapasitas disk tidak terdeteksi.'
+sed -i '/^ZCLOUD_XFS_STORAGE_DIR=/d; /^ZCLOUD_STORAGE_BUDGET_MIB=/d' "$config"
+printf 'ZCLOUD_XFS_STORAGE_DIR=%s\nZCLOUD_STORAGE_BUDGET_MIB=%s\n' "$storage_dir" "$budget" >> "$config"
+unset ZCLOUD_XFS_STORAGE_DIR ZCLOUD_STORAGE_BUDGET_MIB
+touch "$install_dir/.zcloud-install"
+if [[ -n "$admin_email" ]]; then touch "$pending_admin"; fi
+mv -- "$config" "$env_file"
+trap - EXIT
+
 if [[ "$source_dir" != "$install_dir" ]]; then
-  install -m 0644 "$source_dir"/{Dockerfile,.dockerignore,compose.yml,compose.https.yml,server.mjs} "$install_dir/"
-  install -d "$install_dir/web"
-  install -m 0644 "$source_dir"/web/{index.html,account.html,style.css,landing.js,account.js,plans.mjs} "$install_dir/web/"
+  install -m 0644 "$source_dir"/{.dockerignore,compose.yml,compose.https.yml,package.json,pnpm-lock.yaml,pnpm-workspace.yaml,tsconfig.base.json} "$install_dir/"
+  tar -C "$source_dir" --exclude=node_modules --exclude=.next --exclude=dist --exclude='.env*' -cf - apps packages engine |
+    tar -C "$install_dir" -xf -
   install -D -m 0644 "$source_dir/infra/Caddyfile" "$install_dir/infra/Caddyfile"
+  install -D -m 0755 "$source_dir/infra/egress.sh" "$install_dir/infra/egress.sh"
+fi
+
+cd -- "$source_dir"
+docker build --file runtime/Dockerfile.whatsapp --tag zcloud-whatsapp:local .
+if grep -q '^ZCLOUD_XFS_STORAGE_DIR=.' "$env_file"; then
+  docker build --file engine/Dockerfile.quota --tag zcloud-quota:local engine
 fi
 
 cd -- "$install_dir"
-# Parameter deployment dibaca dari file yang dibuat installer.
-unset ZCLOUD_SITE ZCLOUD_BIND ZCLOUD_HTTP_PORT
+unset ZCLOUD_SITE ZCLOUD_BIND ZCLOUD_HTTP_PORT ZCLOUD_AUTH_ORIGIN POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD
+unset ZCLOUD_AGENT_DIR ZCLOUD_STATE_DIR ZCLOUD_DOCKER_SOCKET ZCLOUD_MIDTRANS_SERVER_KEY ZCLOUD_MIDTRANS_PRODUCTION
 compose=(docker compose --env-file "$env_file" -f compose.yml)
 curl_args=()
 if [[ "$site" == :80 ]]; then
@@ -138,13 +291,69 @@ else
   curl_args+=(--resolve "$site:443:127.0.0.1")
 fi
 
-"${compose[@]}" up --build -d --wait --wait-timeout 60
+"${compose[@]}" build
+if grep -q '^ZCLOUD_XFS_STORAGE_DIR=.' "$env_file"; then
+  "${compose[@]}" run --rm --no-deps -T --entrypoint node agent engine/cli.mjs node check-storage
+fi
+"${compose[@]}" run --rm --no-deps --entrypoint node agent engine/cli.mjs node bootstrap
+firewall_scope=$("${compose[@]}" run --rm --no-deps -T --entrypoint node agent --disable-warning=ExperimentalWarning engine/cli.mjs node scope)
+bash "$install_dir/infra/egress.sh" "$firewall_scope"
+if [[ -d /run/systemd/system ]]; then
+  # Reapply after the Docker daemon reconstructs its chains.
+  install -d -o root -g root -m 0755 /etc/zcloud
+  install -o root -g root -m 0755 "$install_dir/infra/egress.sh" /etc/zcloud/egress.sh
+  firewall_service="zcloud-egress-$firewall_scope.service"
+  printf '[Unit]\nAfter=docker.service\nPartOf=docker.service\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/bin/bash /etc/zcloud/egress.sh %s\n[Install]\nWantedBy=docker.service\n' \
+    "$firewall_scope" > "/etc/systemd/system/$firewall_service"
+  systemctl daemon-reload
+  systemctl enable "$firewall_service" >/dev/null
+fi
+"${compose[@]}" up -d --wait --wait-timeout 90 postgres
+"${compose[@]}" run --rm --no-deps --entrypoint sh api -c 'pnpm db:migrate && pnpm db:seed'
+fresh_credentials=false
+if [[ -n "$admin_email" ]]; then
+  admin_result=$(printf '%s\n%s\n' "$admin_email" "$admin_password" |
+    "${compose[@]}" run --rm --no-deps -T --entrypoint node api apps/api/dist/bootstrap-admin.js)
+  unset admin_password
+else
+  if [[ ! -f "$admin_file" ]]; then
+    credentials=$(mktemp "$install_dir/.admin.XXXXXX")
+    operator_suffix=$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
+    operator_password=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
+    printf 'operator-%s@zcloud.local\n%s\n' "$operator_suffix" "$operator_password" > "$credentials"
+    unset operator_password
+    mv -- "$credentials" "$admin_file"
+    fresh_credentials=true
+  fi
+  admin_result=$("${compose[@]}" run --rm --no-deps -T --entrypoint node api apps/api/dist/bootstrap-admin.js < "$admin_file")
+fi
+case "$admin_result" in
+  ready) ;;
+  existing)
+    if "$fresh_credentials"; then rm -- "$admin_file"; fi
+    ;;
+  *) fail 'Installer tidak dapat memverifikasi hasil pembuatan akun operator.' ;;
+esac
+if [[ -f "$pending_admin" ]]; then rm -- "$pending_admin"; fi
+
+"${compose[@]}" up -d --wait --wait-timeout 90
+"${compose[@]}" exec -T agent node engine/cli.mjs runtime rollout
 for ((attempt=1; attempt<=20; attempt++)); do
   if result=$(curl -fsS --noproxy '*' --connect-timeout 2 --max-time 3 "${curl_args[@]}" "$url/healthz" 2>/dev/null) &&
-      [[ "$result" == *'"service":"zcloud-web"'* ]]; then
+      [[ "$result" == *'"service":"zcloud-api"'* ]]; then
     printf '\nzCloud berjalan di %s\nFolder deployment: %s\n' "$url" "$install_dir"
+    if [[ "$admin_result" == ready && -n "$admin_email" && -n "$auth_origin" ]]; then
+      printf 'Masuk melalui %s/masuk dengan email operator %s.\n' "$url" "${admin_email,,}"
+    elif [[ "$admin_result" == ready && -f "$admin_file" ]]; then
+      printf 'Kredensial masuk Panel Admin tersimpan di %s (akses root).\n' "$admin_file"
+    elif [[ "$admin_result" == existing && -n "$admin_email" ]]; then
+      printf 'Akun operator yang sudah ada tetap digunakan.\n'
+    fi
+    if [[ -n "$auth_origin" ]]; then
+      printf 'Operator baru diarahkan ke /aktivasi-operator setelah login awal. Buat token dari folder deployment.\n  sudo docker compose exec -T api node apps/api/dist/admin-enrollment.js admin@contoh.com\nGanti alamat contoh dengan email operator Anda. Setelah 2FA aktif, masuk kembali untuk membuka panel admin.\n'
+    fi
     if [[ "$site" == :80 && "$bind" == 0.0.0.0 ]]; then
-      printf 'Akses publik: gunakan alamat IPv4 publik VPS dengan port %s.\n' "$current_port"
+      printf 'Akses IPv4 publik di port %s menampilkan landing page. Gunakan domain HTTPS untuk masuk ke panel.\n' "$current_port"
     fi
     exit 0
   fi

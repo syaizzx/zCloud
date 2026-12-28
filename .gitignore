@@ -5,3 +5,18 @@ node_modules/
 *.log
 .install.lock
 .zcloud-install
+.zcloud-admin-setup
+admin.credentials
+
+.next/
+dist/
+*.tsbuildinfo
+next-env.d.ts
+
+# File lokal proyek bot dan sesi WhatsApp
+/bot/**/.npmrc
+/bot/**/creds.json
+/bot/**/auth_info_baileys/
+/bot/**/session/
+/bot/**/sessions/
+/bot/data/

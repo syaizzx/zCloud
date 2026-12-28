@@ -1,4 +1,27 @@
 {$ZCLOUD_SITE} {
 	encode zstd gzip
-	reverse_proxy web:3000
+
+	@https protocol https
+	header @https Strict-Transport-Security "max-age=31536000"
+	header {
+		X-Frame-Options "DENY"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+
+	handle /api/* {
+		reverse_proxy api:4000 {
+			header_up X-ZCloud-Client-IP {remote_host}
+		}
+	}
+
+	handle /healthz {
+		reverse_proxy api:4000
+	}
+
+	handle {
+		reverse_proxy web:3000
+	}
 }
