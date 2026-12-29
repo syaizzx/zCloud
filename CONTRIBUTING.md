@@ -23,6 +23,28 @@ pnpm test
 
 Lifecycle API memakai PostgreSQL nyata, tetapi agent WhatsApp dan endpoint Midtrans/OAuth memakai fixture lokal. Hasilnya menguji logika integrasi, callback, otorisasi, retry, dan idempotensi tanpa menghubungi provider atau nomor WhatsApp sungguhan. Test storage memakai direktori sementara. CI menjalankan build dan test dengan PostgreSQL 16, serta test kuota project XFS pada runner Linux disposable dengan Docker. Test GitHub Actions tidak memasang atau mengubah deployment pelanggan.
 
+## Regresi backup
+
+Jalankan dari root repo pada runner QA terpisah dengan Bash, Docker Compose v2, age, OpenSSL dan Python 3.11 atau lebih baru. Tes Docker membangun agent dengan akses Docker socket. Gunakan host uji yang tepercaya.
+
+```bash
+sudo bash test/backup.sh
+python3 -IB test/restore.py
+sudo bash test/backup-docker.sh
+sudo bash test/backup-worker.sh
+sudo bash test/restore-docker.sh
+```
+
+Tes Python memeriksa penolakan target aktif, checksum tidak lengkap, identitas salah, arsip rusak, path berbahaya dan ruang terbatas. Gunakan akun biasa. Tes ini memakai berkas PostgreSQL sintetis. Tes worker menjalankan pemulihan dump PostgreSQL nyata melalui `pg_restore` setelah `restore.sh --prepare`.
+
+Tes shell pertama menyimulasikan perintah Docker, termasuk penghentian paksa, kegagalan inspeksi dan bot yang sempat berjalan lalu berhenti lagi saat penyalinan. Tes shell kedua membuat proyek Compose sementara dengan PostgreSQL, agent dan volume Docker nyata. API serta bot sintetis mengatur waktu shutdown. Tes memeriksa data terakhir yang disimpan bot, status container setelah backup, integritas SQLite dan pemulihan PostgreSQL ke database kosong. Tes ini juga memaksa bot gagal ketika menerima SIGTERM dan memastikan tidak ada arsip yang diterbitkan serta layanan sebelumnya kembali berjalan.
+
+Tes shell ketiga menjalankan migrasi Prisma, API, worker provisioning, PostgreSQL, agent dan Docker pada proyek Compose terpisah. Pesanan berstatus lunas dibuat langsung di database QA tanpa transaksi eksternal. Agent QA menggunakan tag image khusus untuk bot sintetis. Tes memulai backup ketika worker masih menunggu status WhatsApp. Setelah restore, tes mencocokkan pembayaran, pemilik, langganan, identitas engine, keberadaan kunci sesi dan penulisan terakhir bot. Tes ini tidak menguji integrasi gateway, WhatsApp asli atau pemulihan pada VPS kedua.
+
+Tes `restore-docker.sh` menjalankan tes worker sekali lagi untuk membuat arsip sintetis segar. Jalankan pada runner disposable dengan `xfsprogs`, loop device, dan izin mount. Tes memakai file loop baru 1536 MiB, meniru perubahan identitas Docker Engine, menguji kuota kernel 8 MiB, rebind, pemulihan database, kunci dan file volume, serta dua kali rekonsiliasi. Adapter tiruan tidak menghubungi WhatsApp. Tes tidak mengubah firewall atau menjalankan aktivasi installer penuh.
+
+Lihat [checklist kesiapan produksi](ROADMAP.md) untuk cakupan yang tersisa.
+
 ## Regresi sesi WhatsApp
 
 Job GitHub Actions `whatsapp-session` menjalankan tes ini pada push dan pull request. Untuk mengulang secara lokal, jalankan dari root repositori. Tes ini menggunakan adapter tiruan tanpa koneksi WhatsApp. Tes membuat sesi sintetis pada tmpfs, menghitung penulisan selama 100 perubahan serentak, memuat ulang sesi, lalu memastikan pembatalan tidak mengembalikan sesi yang sudah dihapus.

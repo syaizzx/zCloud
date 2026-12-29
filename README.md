@@ -128,7 +128,7 @@ Installer memperbarui image bot yang sedang berjalan satu per satu sambil memaka
 
 ## Backup dan pemulihan akun
 
-Jadwalkan backup di jam sepi dan beri tahu pelanggan sebelum mulai. API dan bot aktif berhenti sementara selama penyalinan. Sediakan ruang untuk salinan sementara di `/var/tmp` dan arsip akhir di tujuan.
+Jadwalkan backup di jam sepi dan beri tahu pelanggan sebelum mulai. API, agent dan bot aktif berhenti sementara selama penyalinan. Backup dibatalkan jika API, agent atau bot aktif tidak berhenti dengan bersih, atau jika inventaris dan waktu hidup bot berubah selama penyalinan. Hindari operasi Docker dan perintah CLI engine lain selama pemeliharaan. Sediakan ruang untuk salinan sementara di `/var/tmp` dan arsip akhir di tujuan.
 
 Pasang `age` di VPS dan komputer pemulihan. Buat kunci sekali di **komputer pemulihan** dengan `age-keygen -o backup.key`. Simpan kunci privat di luar VPS. Salin hanya kunci publik dari `age-keygen -y backup.key` ke perintah berikut di VPS.
 
@@ -136,7 +136,7 @@ Pasang `age` di VPS dan komputer pemulihan. Buat kunci sekali di **komputer pemu
 sudo bash backup.sh /var/backups/zcloud 'age1...'
 ```
 
-Sesuaikan juga perintah terjadwal lama. Arsip `.tar.age` mencakup `.env` beserta kunci enkripsi panel, PostgreSQL, SQLite node, kunci sesi dan volume bot. Pindahkan hanya arsip terenkripsi ke luar VPS. Simpan salinan terpisah proyek bot, adapter dan lockfile yang sesuai. Uji [pemulihan](infra/restore.md) sebelum mengandalkan backup.
+Sesuaikan juga perintah terjadwal lama. Arsip `.tar.age` mencakup `.env` beserta kunci enkripsi panel, PostgreSQL, SQLite node, kunci sesi dan volume bot. Pindahkan hanya arsip terenkripsi ke luar VPS. Simpan salinan terpisah proyek bot, adapter dan lockfile yang sesuai. Di host pemulihan, jalankan `bash restore.sh backup.tar.age --identity backup.key --check` untuk memeriksa arsip tanpa mengaktifkan layanan. Ikuti [panduan pemulihan](infra/restore.md) untuk mengimpor data ke VPS pengganti melalui `--recover`. Aktivasi memerlukan konfirmasi bahwa node lama sudah offline.
 
 Pelanggan yang lupa kata sandi dapat memilih **Lupa kata sandi?** di halaman Masuk dan meminta tautan reset melalui email. Respons tidak membedakan email terdaftar dan tidak terdaftar. Tautan berlaku 30 menit, hanya bisa digunakan sekali, dan mencabut semua sesi lama. SMTP harus aktif agar email reset terkirim.
 

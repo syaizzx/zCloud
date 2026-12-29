@@ -15,6 +15,7 @@ const help = `zCloud node engine (akses operator Docker)
   node service-status
   node bootstrap
   node rebind --yes
+  node verify-restore
   plan set ID --cpu-milli NUM --memory-mib NUM
   plan list
   runtime build [whatsapp|smoke]
@@ -134,6 +135,19 @@ async function main(argv) {
     if (group === 'node' && action === 'scope' && !raw.length) {
       const node = getNode(db);
       requireNodeEngine(node);
+      return console.log(node.scope);
+    }
+    if (group === 'node' && action === 'verify-restore' && !raw.length) {
+      const node = getNode(db);
+      const physical = requireNodeEngine(node);
+      const disk = storageCapacity(db);
+      if (!disk || disk.allocated > disk.budget || node.cpu_milli > physical.cpu_milli || node.memory_mib > physical.memory_mib) {
+        throw new Error('Kapasitas node restore tidak cukup.');
+      }
+      for (const row of db.prepare('SELECT * FROM instances').all()) {
+        if (row.desired === 'deleting') throw new Error('Instance belum stabil.');
+        prepareSessionVolume(node, row, true);
+      }
       return console.log(node.scope);
     }
     if (group === 'node' && action === 'rebind' && raw.length === 1 && raw[0] === '--yes') {

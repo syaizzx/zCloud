@@ -14,6 +14,7 @@ Pemakaian: bash install.sh [--dir DIR] [--port PORT] [--public-ip] [--domain DOM
   --domain DOMAIN  Domain publik untuk HTTPS. Gunakan port 80 dan 443.
   --midtrans-key-file FILE  Baca Server Key Midtrans dari file privat (opsional).
   --non-interactive        Gunakan opsi dan nilai bawaan tanpa prompt.
+  --activate-restore --source-offline  Aktifkan hasil restore setelah node asal diisolasi.
   --help           Tampilkan bantuan.
 
 Jalankan dengan sudo di Ubuntu 24.04. Installer menyiapkan Docker, web,
@@ -31,6 +32,8 @@ public_ip=false
 local_access=false
 midtrans_file=''
 non_interactive=false
+activate_restore=false
+source_offline=false
 while (($#)); do
   case "$1" in
     --dir|--port|--domain|--midtrans-key-file)
@@ -43,6 +46,8 @@ while (($#)); do
       esac
       shift 2
       ;;
+    --activate-restore) activate_restore=true; shift ;;
+    --source-offline) source_offline=true; shift ;;
     --public-ip) public_ip=true; shift ;;
     --non-interactive) non_interactive=true; shift ;;
     --help|-h) usage; exit 0 ;;
@@ -69,13 +74,40 @@ fi
 [[ -s "$source_dir/bot/baileys.mjs" ]] || fail "Siapkan bot/baileys.mjs sesuai README sebelum instalasi atau update."
 ((EUID == 0)) || fail 'Jalankan dengan sudo agar installer dapat menyiapkan Docker dan agent.'
 [[ -f "$source_dir/compose.yml" ]] || fail 'Jalankan installer dari checkout atau arsip repositori zCloud.'
+if "$activate_restore"; then
+  "$source_offline" || fail 'Isolasi node asal sebelum menggunakan --source-offline.'
+  [[ -d "$install_dir" && -f "$install_dir/.restore-ready" ]] || fail 'Hasil restore belum siap.'
+elif "$source_offline"; then
+  fail 'Gunakan --source-offline hanya bersama --activate-restore.'
+fi
 mkdir -p -- "$install_dir" || fail "Tidak dapat menulis ke $install_dir. Gunakan sudo atau --dir."
 install_dir=$(cd -- "$install_dir" && pwd -P)
 command -v flock >/dev/null || fail 'Perintah flock diperlukan.'
 exec 9>"$install_dir/.install.lock"
 flock -n 9 || fail 'Instalasi lain sedang berjalan.'
 
-if [[ "$source_dir" != "$install_dir" && ! -f "$install_dir/.zcloud-install" ]]; then
+[[ ! -e "$install_dir/.restore-incomplete" ]] || fail 'Restore belum lengkap. Jangan aktifkan deployment ini.'
+if [[ -e "$install_dir/.restore-ready" ]]; then
+  "$activate_restore" || fail 'Hasil restore perlu --activate-restore dan --source-offline.'
+  [[ "$(stat -c %u:%a "$install_dir")" == 0:700 && ! -L "$install_dir/.restore-ready" &&
+     -s "$install_dir/.engine/node.sqlite" && ! -L "$install_dir/.engine" && ! -L "$install_dir/.env" ]] ||
+    fail 'Direktori atau database restore tidak valid.'
+  expected_scope=$(<"$install_dir/.restore-ready")
+  project=$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$install_dir/.env")
+  [[ "$expected_scope" =~ ^[a-f0-9]{32}$ && "$project" =~ ^zcrestore[a-f0-9]{20}$ ]] || fail 'Identitas restore tidak valid.'
+  grep -Fxq "ZCLOUD_STATE_DIR=$install_dir/.engine" "$install_dir/.env" || fail 'Lokasi state restore berubah.'
+  grep -Eq '^ZCLOUD_AUTH_ENCRYPTION_KEY=[a-fA-F0-9]{64}$' "$install_dir/.env" || fail 'Kunci panel restore tidak tersedia.'
+  grep -Eq '^POSTGRES_PASSWORD=.+' "$install_dir/.env" || fail 'Konfigurasi PostgreSQL restore tidak tersedia.'
+  unset DOCKER_CONTEXT COMPOSE_FILE COMPOSE_PROJECT_NAME ZCLOUD_STATE_DIR POSTGRES_USER POSTGRES_DB POSTGRES_PASSWORD ZCLOUD_AUTH_ENCRYPTION_KEY
+  export DOCKER_HOST=unix:///var/run/docker.sock
+  db_owner=$(docker volume inspect --format '{{index .Labels "com.docker.compose.project"}}' "${project}_pg_data")
+  [[ "$db_owner" == "$project" ]] || fail 'Volume PostgreSQL restore tidak sesuai.'
+  active=$(docker ps -q --filter "label=com.docker.compose.project=$project")
+  bots=$(docker ps -aq --filter "label=io.zcloud.node=$expected_scope")
+  [[ -z "$active" && -z "$bots" ]] || fail 'Layanan restore atau bot dengan scope yang sama sudah ada.'
+elif "$activate_restore"; then
+  fail 'Hasil restore belum siap.'
+elif [[ "$source_dir" != "$install_dir" && ! -f "$install_dir/.zcloud-install" ]]; then
   existing=$(find "$install_dir" -mindepth 1 -maxdepth 1 ! -name .install.lock -print -quit)
   [[ -z "$existing" ]] || fail "Folder $install_dir sudah berisi file. Pilih folder deployment lain."
 fi
@@ -260,7 +292,7 @@ budget=$(df -Pm "$storage_dir" | awk 'END {print int($2*0.9)}')
 sed -i '/^ZCLOUD_XFS_STORAGE_DIR=/d; /^ZCLOUD_STORAGE_BUDGET_MIB=/d' "$config"
 printf 'ZCLOUD_XFS_STORAGE_DIR=%s\nZCLOUD_STORAGE_BUDGET_MIB=%s\n' "$storage_dir" "$budget" >> "$config"
 unset ZCLOUD_XFS_STORAGE_DIR ZCLOUD_STORAGE_BUDGET_MIB
-touch "$install_dir/.zcloud-install"
+if ! "$activate_restore"; then touch "$install_dir/.zcloud-install"; fi
 if [[ -n "$admin_email" ]]; then touch "$pending_admin"; fi
 mv -- "$config" "$env_file"
 trap - EXIT
@@ -296,7 +328,12 @@ fi
 if grep -q '^ZCLOUD_XFS_STORAGE_DIR=.' "$env_file"; then
   "${compose[@]}" run --rm --no-deps -T --entrypoint node agent engine/cli.mjs node check-storage
 fi
-"${compose[@]}" run --rm --no-deps --entrypoint node agent engine/cli.mjs node bootstrap
+if "$activate_restore"; then
+  actual=$("${compose[@]}" run --rm --no-deps -T --entrypoint node agent --disable-warning=ExperimentalWarning engine/cli.mjs node verify-restore)
+  [[ "$actual" == "$expected_scope" ]] || fail 'Scope restore tidak cocok.'
+else
+  "${compose[@]}" run --rm --no-deps --entrypoint node agent engine/cli.mjs node bootstrap
+fi
 firewall_scope=$("${compose[@]}" run --rm --no-deps -T --entrypoint node agent --disable-warning=ExperimentalWarning engine/cli.mjs node scope)
 bash "$install_dir/infra/egress.sh" "$firewall_scope"
 if [[ -d /run/systemd/system ]]; then
@@ -310,35 +347,45 @@ if [[ -d /run/systemd/system ]]; then
   systemctl enable "$firewall_service" >/dev/null
 fi
 "${compose[@]}" up -d --wait --wait-timeout 90 postgres
-"${compose[@]}" run --rm --no-deps --entrypoint sh api -c 'pnpm db:migrate && pnpm db:seed'
-fresh_credentials=false
-if [[ -n "$admin_email" ]]; then
-  admin_result=$(printf '%s\n%s\n' "$admin_email" "$admin_password" |
-    "${compose[@]}" run --rm --no-deps -T --entrypoint node api apps/api/dist/bootstrap-admin.js)
-  unset admin_password
+if "$activate_restore"; then
+  "${compose[@]}" run --rm --no-deps -T --entrypoint sh api -c 'pnpm db:migrate'
+  admin_result=existing
+  "${compose[@]}" run --rm --no-deps -T --entrypoint node agent engine/cli.mjs reconcile >/dev/null
 else
-  if [[ ! -f "$admin_file" ]]; then
-    credentials=$(mktemp "$install_dir/.admin.XXXXXX")
-    operator_suffix=$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
-    operator_password=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
-    printf 'operator-%s@zcloud.local\n%s\n' "$operator_suffix" "$operator_password" > "$credentials"
-    unset operator_password
-    mv -- "$credentials" "$admin_file"
-    fresh_credentials=true
+  "${compose[@]}" run --rm --no-deps --entrypoint sh api -c 'pnpm db:migrate && pnpm db:seed'
+  fresh_credentials=false
+  if [[ -n "$admin_email" ]]; then
+    admin_result=$(printf '%s\n%s\n' "$admin_email" "$admin_password" |
+      "${compose[@]}" run --rm --no-deps -T --entrypoint node api apps/api/dist/bootstrap-admin.js)
+    unset admin_password
+  else
+    if [[ ! -f "$admin_file" ]]; then
+      credentials=$(mktemp "$install_dir/.admin.XXXXXX")
+      operator_suffix=$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
+      operator_password=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
+      printf 'operator-%s@zcloud.local\n%s\n' "$operator_suffix" "$operator_password" > "$credentials"
+      unset operator_password
+      mv -- "$credentials" "$admin_file"
+      fresh_credentials=true
+    fi
+    admin_result=$("${compose[@]}" run --rm --no-deps -T --entrypoint node api apps/api/dist/bootstrap-admin.js < "$admin_file")
   fi
-  admin_result=$("${compose[@]}" run --rm --no-deps -T --entrypoint node api apps/api/dist/bootstrap-admin.js < "$admin_file")
-fi
-case "$admin_result" in
-  ready) ;;
-  existing)
-    if "$fresh_credentials"; then rm -- "$admin_file"; fi
-    ;;
-  *) fail 'Installer tidak dapat memverifikasi hasil pembuatan akun operator.' ;;
-esac
-if [[ -f "$pending_admin" ]]; then rm -- "$pending_admin"; fi
+  case "$admin_result" in
+    ready) ;;
+    existing)
+      if "$fresh_credentials"; then rm -- "$admin_file"; fi
+      ;;
+    *) fail 'Installer tidak dapat memverifikasi hasil pembuatan akun operator.' ;;
+  esac
+  if [[ -f "$pending_admin" ]]; then rm -- "$pending_admin"; fi
 
+fi
 "${compose[@]}" up -d --wait --wait-timeout 90
-"${compose[@]}" exec -T agent node engine/cli.mjs runtime rollout
+if "$activate_restore"; then
+  mv -- "$install_dir/.restore-ready" "$install_dir/.zcloud-install"
+else
+  "${compose[@]}" exec -T agent node engine/cli.mjs runtime rollout
+fi
 for ((attempt=1; attempt<=20; attempt++)); do
   if result=$(curl -fsS --noproxy '*' --connect-timeout 2 --max-time 3 "${curl_args[@]}" "$url/healthz" 2>/dev/null) &&
       [[ "$result" == *'"service":"zcloud-api"'* ]]; then

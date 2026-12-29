@@ -103,16 +103,20 @@ export function configureDisk(action, volume, row) {
   if (!root || !/^\/[-a-zA-Z0-9_./]+$/.test(root) || root.split('/').some(part => part === '..')) {
     throw new Error('Direktori kuota XFS belum dikonfigurasi.');
   }
+  // Recovery builds its own helper without replacing the installed image tag.
+  const helper = process.env.ZCLOUD_RESTORE_QUOTA_IMAGE;
+  if (helper && !/^sha256:[0-9a-f]{64}$/.test(helper)) throw new Error('Image kuota pemulihan tidak valid.');
   docker(['run', '--rm', '--network', 'none', '--cap-drop', 'ALL',
     '--cap-add', 'SYS_ADMIN', '--cap-add', 'CHOWN', '--cap-add', 'DAC_OVERRIDE', '--cap-add', 'FOWNER',
     '--security-opt', 'no-new-privileges', '--mount', `type=bind,source=${root},target=/storage`,
-    'zcloud-quota:local', action, ...(row ? [volume, String(row.storage_project), String(row.storage_mib)] : [])]);
+    helper || 'zcloud-quota:local', action, ...(row ? [volume, String(row.storage_project), String(row.storage_mib)] : [])]);
   return root;
 }
 
-export function prepareSessionVolume(node, row) {
+export function prepareSessionVolume(node, row, verifyOnly = false) {
   const resource = resources(node, row);
   const exists = assertOwned('volume', resource.volume, node, row);
+  if (verifyOnly && (!exists || !row.storage_project)) throw new Error('Volume restore atau kuota tidak tersedia.');
   const volumeOptions = [];
   if (row.storage_project) {
     const root = configureDisk(exists ? 'verify' : 'create', resource.volume, row);

@@ -39,8 +39,16 @@ jobs:
       - run: |
           bash -n install.sh
           bash -n backup.sh
-      - run: sudo apt-get update -qq && sudo apt-get install -y age
+          bash -n restore.sh
+      - run: sudo apt-get update -qq && sudo apt-get install -y age xfsprogs
+      - run: python3 -IB test/restore.py
       - run: sudo bash test/backup.sh
+      - name: Verify encrypted backup during API shutdown on a disposable Docker stack
+        timeout-minutes: 6
+        run: sudo bash test/backup-docker.sh
+      - name: Verify provisioning backup and isolated XFS recovery
+        timeout-minutes: 15
+        run: sudo bash test/restore-docker.sh
       - run: POSTGRES_PASSWORD=fixture docker compose -f compose.yml -f compose.https.yml config --quiet
 
   whatsapp-session:

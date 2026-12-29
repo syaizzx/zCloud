@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+# Disposable host only. The API worker and agent are real. Only WhatsApp is synthetic.
+set -Eeuo pipefail
+(( EUID == 0 ))
+umask 077
+cd "$(dirname "$0")/.."
+repo=$PWD
+project="zcworker$(openssl rand -hex 10)"
+root=$(mktemp -d)
+recovery=$(mktemp -d)
+unset COMPOSE_PROJECT_NAME COMPOSE_FILE
+cd "$root"
+compose=(docker compose -f compose.yml)
+scope=''
+cleanup() {
+  set +e
+  if [[ -f compose.yml ]]; then "${compose[@]}" down --volumes --rmi local; fi
+  if [[ $scope =~ ^[a-f0-9]{32}$ ]]; then
+    # Only resources of the freshly bootstrapped QA node.
+    label="label=io.zcloud.node=$scope"
+    docker ps -aq --filter "$label" | xargs -r docker container rm --force
+    docker network ls -q --filter "$label" | xargs -r docker network rm
+    docker volume ls -q --filter "$label" | xargs -r docker volume rm
+  fi
+  docker image rm "$project:runtime" >/dev/null 2>&1
+  cd "$repo"
+  rm -rf -- "$root" "$recovery"
+}
+trap cleanup EXIT
+touch .zcloud-install
+printf 'POSTGRES_USER=qa\nPOSTGRES_DB=qa\nPOSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)" > .env
+printf 'COMPOSE_PROJECT_NAME=%s\nZCLOUD_SITE=:80\nZCLOUD_AUTH_ENCRYPTION_KEY=%s\n' "$project" "$(openssl rand -hex 32)" >> .env
+mkdir build runtime socket state
+chmod 750 socket
+chgrp 1000 socket
+tar -C "$repo" --exclude=node_modules --exclude=dist --exclude='.env*' -cf - \
+  .dockerignore package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json \
+  apps/api apps/web/package.json engine packages/database | tar -C build -xf -
+# Pin the disposable agent to a unique image. Never read or replace the live runtime tag.
+sed -i "s|^export const runtimeImage = .*|export const runtimeImage = () => '$project:runtime';|" build/engine/docker.mjs
+grep -Fq "runtimeImage = () => '$project:runtime'" build/engine/docker.mjs
+cat > runtime/Dockerfile <<'IMAGE'
+FROM node:24.13.0-alpine
+RUN mkdir /state && touch /state/.keep && chown -R node:node /state
+COPY --chown=node:node control.mjs /control.mjs
+USER node
+HEALTHCHECK --interval=1s CMD test -f /state/ready
+CMD ["node","-e","const fs=require('node:fs'); process.on('SIGTERM',()=>{fs.writeFileSync('/state/saved','flushed');process.exit(0)});fs.writeFileSync('/state/ready','');setInterval(()=>{},1000)"]
+IMAGE
+cat > runtime/control.mjs <<'CONTROL'
+import { writeFileSync } from 'node:fs';
+writeFileSync('/state/checking', '');
+await new Promise(resolve => setTimeout(resolve, 8000));
+console.log(JSON.stringify({ state: 'unpaired' }));
+CONTROL
+docker build -q -t "$project:runtime" runtime
+cat > compose.yml <<'YAML'
+networks:
+  default:
+    internal: true
+services:
+  agent:
+    build:
+      context: ./build
+      dockerfile: engine/Dockerfile
+    network_mode: none
+    init: true
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock", "./state:/state", "./socket:/socket"]
+    environment:
+      ZCLOUD_STATE_DIR: /state
+      ZCLOUD_AGENT_SOCKET: /socket/agent.sock
+      ZCLOUD_AGENT_GROUP: "1000"
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: qa
+      POSTGRES_USER: qa
+      POSTGRES_HOST_AUTH_METHOD: trust
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "qa", "-d", "qa", "-h", "127.0.0.1"]
+      interval: 1s
+      retries: 40
+  api:
+    build:
+      context: ./build
+      dockerfile: apps/api/Dockerfile
+    init: true
+    volumes: ["./socket:/socket:ro"]
+    environment:
+      ZCLOUD_AGENT_SOCKET: /socket/agent.sock
+      ZCLOUD_AUTH_ENCRYPTION_KEY: ${ZCLOUD_AUTH_ENCRYPTION_KEY}
+      ZCLOUD_AUTH_ORIGIN: https://qa.example.test
+      DATABASE_URL: postgresql://qa@postgres:5432/qa
+YAML
+sql() { "${compose[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -U qa -At "$@"; }
+agent() { "${compose[@]}" exec -T agent node --disable-warning=ExperimentalWarning engine/cli.mjs "$@"; }
+"${compose[@]}" build
+"${compose[@]}" up -d --wait postgres agent
+agent node bootstrap >/dev/null
+scope=$(agent node scope)
+[[ $scope =~ ^[a-f0-9]{32}$ ]]
+"${compose[@]}" run --rm --no-deps -T api sh -ec 'pnpm db:migrate && pnpm db:seed' >/dev/null
+sql <<'SQL'
+INSERT INTO users (id,name,email,"passwordHash","updatedAt") VALUES ('buyer','QA','buyer@example.test','disabled',now());
+INSERT INTO orders (id,"userId","planId",status,"amountIDR","idempotencyKey","updatedAt")
+  SELECT 'order','buyer',id,'PAID',45000,'qa',now() FROM plans WHERE slug='starter';
+INSERT INTO invoices (id,number,"userId","orderId","amountIDR",status,"dueAt","paidAt","updatedAt")
+  VALUES ('invoice','QA','buyer','order',45000,'PAID',now(),now(),now());
+INSERT INTO payments (id,"invoiceId",provider,"externalId","amountIDR",status,"paidAt","updatedAt")
+  VALUES ('payment','invoice','manual','qa',45000,'SETTLED',now(),now());
+SQL
+age-keygen -o identity 2>/dev/null
+"${compose[@]}" up -d api
+identity=$(printf invoice | sha256sum | cut -c1-32)
+bot="zc-$scope-order-${identity:0:26}"
+for _ in {1..150}; do
+  if docker exec "$bot" test -e /state/checking 2>/dev/null; then break; fi
+  sleep .4
+done
+docker exec "$bot" test -e /state/checking
+test "$(sql -c 'SELECT count(*) FROM subscriptions')" = 0
+bash "$repo/backup.sh" "$root/out" "$(age-keygen -y identity)" "$root"
+bash "$repo/restore.sh" out/*.tar.age --identity identity --prepare "$recovery/restored"
+ln -s "$recovery/restored" restored
+(cd restored && sha256sum -c SHA256SUMS >/dev/null && test -f COMPLETE)
+cmp .env restored/.env
+test "$(cat restored/volumes.txt)" = "$bot-session"
+test "$(tar -xOf "restored/volumes/$bot-session.tar.gz" ./saved)" = flushed
+sql -c 'CREATE DATABASE recovered'
+"${compose[@]}" exec -T postgres pg_restore --exit-on-error -U qa -d recovered < restored/postgres.dump
+for db in qa recovered; do
+  result=$(sql -d "$db" <<'SQL'
+SELECT m."engineIdentity" FROM managed_instances m
+  JOIN subscriptions s ON s.id=m."subscriptionId" AND s."userId"=m."ownerId"
+  JOIN invoices i ON i."subscriptionId"=s.id AND i."userId"=m."ownerId"
+  JOIN orders o ON o.id=i."orderId" AND o."subscriptionId"=s.id AND o."userId"=m."ownerId"
+  JOIN payments p ON p."invoiceId"=i.id AND p."amountIDR"=i."amountIDR"
+  WHERE m."ownerId"='buyer' AND s.status='ACTIVE' AND p.status='SETTLED' AND i.status='PAID'
+    AND (SELECT count(*) FROM subscriptions)=1 AND (SELECT count(*) FROM managed_instances)=1;
+SQL
+)
+  test "$result" = "$identity"
+done
+python3 - "$scope" "$identity" <<'PY'
+import sqlite3, sys
+db = sqlite3.connect("file:restored/node.sqlite?mode=ro", uri=True)
+scope, identity = sys.argv[1:]
+assert db.execute("pragma integrity_check").fetchone() == ("ok",)
+assert db.execute("select scope from node").fetchone() == (scope,)
+assert db.execute("select id, identity, desired from instances").fetchall() == [('order-'+identity[:26], identity, 'running')]
+assert db.execute("select count(*) from session_keys where length(secret)>0").fetchone() == (1,)
+PY
+test "$(docker inspect -f '{{.State.Running}}' "$bot")" = true
+test "$(agent node scope)" = "$scope"
+"${compose[@]}" exec -T api node -e "fetch('http://127.0.0.1:4000/healthz').then(r=>process.exit(r.ok?0:1))"
+echo 'PASS: worker shutdown, single paid subscription, ownership, session key, volume flush, restore and service restart'
+
+if [[ ${1:-} == --save-fixture ]]; then
+  # Export only this run's synthetic, already verified backup for the XFS drill.
+  mkdir -m 700 "$2"
+  cp -a "$recovery/restored" "$2/snapshot"
+  cp identity "$2/identity"
+fi
