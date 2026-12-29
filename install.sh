@@ -66,6 +66,7 @@ elif [[ -n "$port" ]]; then
   valid_port "$port" || fail 'Port harus antara 1 dan 65535.'
 fi
 
+[[ -s "$source_dir/bot/baileys.mjs" ]] || fail "Siapkan bot/baileys.mjs sesuai README sebelum instalasi atau update."
 ((EUID == 0)) || fail 'Jalankan dengan sudo agar installer dapat menyiapkan Docker dan agent.'
 [[ -f "$source_dir/compose.yml" ]] || fail 'Jalankan installer dari checkout atau arsip repositori zCloud.'
 mkdir -p -- "$install_dir" || fail "Tidak dapat menulis ke $install_dir. Gunakan sudo atau --dir."

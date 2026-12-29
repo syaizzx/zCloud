@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { setImmediate } from 'node:timers/promises';
 import { readFileSync, renameSync, rmSync } from 'node:fs';
-import { BufferJSON, initAuthCreds, proto } from '@itsukichan/baileys';
+import { BufferJSON, initAuthCreds, proto } from '../bot/baileys.mjs';
 
 const path = '/state/whatsapp-session.enc';
 const algorithm = 'aes-256-gcm';

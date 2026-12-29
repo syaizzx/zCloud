@@ -11,7 +11,7 @@ zCloud menyediakan panel web untuk menjalankan bot WhatsApp. Operator memasang p
 
 **Bot bawaan hanya contoh FAQ.** Setelah pairing, kirim `faq` atau `/faq` dari nomor lain lewat chat pribadi. Bot membalas “Halo! Ini bot FAQ uji zCloud.” Pesan lain dan pesan grup diabaikan. Untuk fitur lain, [pasang proyek bot sendiri](#pasang-proyek-bot).
 
-**Risiko WhatsApp** — zCloud menggunakan Baileys, pustaka tidak resmi. WhatsApp dapat membatasi atau memblokir nomor yang terhubung. Untuk uji coba, gunakan nomor khusus.
+**Risiko WhatsApp** — zCloud tidak menyertakan Baileys. Operator menyediakan sendiri pustaka WhatsApp yang kompatibel. Baileys adalah pustaka tidak resmi. WhatsApp dapat membatasi atau memblokir nomor yang terhubung. Untuk uji coba, gunakan nomor khusus.
 
 ## Fitur
 
@@ -64,6 +64,11 @@ Untuk membuka panel dari HP, siapkan domain yang mengarah ke IP VPS dan buka por
 ```bash
 git clone https://github.com/syaizzx/zCloud.git
 cd zCloud
+```
+
+**Sebelum instalasi atau update**, [siapkan adapter WhatsApp](bot/README.md#adapter-whatsapp) di `bot/baileys.mjs` beserta dependensi dan lockfile proyek. Tanpa adapter, installer berhenti. Gunakan VPS khusus dan hanya jalankan kode yang sudah ditinjau operator. Plugin bot dapat membaca sesi pelanggan.
+
+```bash
 sudo bash install.sh
 ```
 
@@ -123,13 +128,15 @@ Installer memperbarui image bot yang sedang berjalan satu per satu sambil memaka
 
 ## Backup dan pemulihan akun
 
-Jalankan backup dari checkout pada waktu pemeliharaan. Bot aktif dan API berhenti sementara selama penyalinan untuk menjaga konsistensi data.
+Jadwalkan backup di jam sepi dan beri tahu pelanggan sebelum mulai. API dan bot aktif berhenti sementara selama penyalinan. Sediakan ruang untuk salinan sementara di `/var/tmp` dan arsip akhir di tujuan.
+
+Pasang `age` di VPS dan komputer pemulihan. Buat kunci sekali di **komputer pemulihan** dengan `age-keygen -o backup.key`. Simpan kunci privat di luar VPS. Salin hanya kunci publik dari `age-keygen -y backup.key` ke perintah berikut di VPS.
 
 ```bash
-sudo bash backup.sh /var/backups/zcloud
+sudo bash backup.sh /var/backups/zcloud 'age1...'
 ```
 
-Backup berisi dump database web, salinan SQLite node beserta kunci sesi, dan arsip tiap volume bot. Folder dibuat dengan akses terbatas dan ditandai `COMPLETE` setelah diperiksa. Simpan salinan backup di luar VPS melalui penyimpanan privat. Cadangkan juga file deployment `.env` secara terpisah karena berisi kredensial dan konfigurasi layanan. [Panduan pemulihan backup](infra/restore.md)
+Sesuaikan juga perintah terjadwal lama. Arsip `.tar.age` mencakup `.env` beserta kunci enkripsi panel, PostgreSQL, SQLite node, kunci sesi dan volume bot. Pindahkan hanya arsip terenkripsi ke luar VPS. Simpan salinan terpisah proyek bot, adapter dan lockfile yang sesuai. Uji [pemulihan](infra/restore.md) sebelum mengandalkan backup.
 
 Pelanggan yang lupa kata sandi dapat memilih **Lupa kata sandi?** di halaman Masuk dan meminta tautan reset melalui email. Respons tidak membedakan email terdaftar dan tidak terdaftar. Tautan berlaku 30 menit, hanya bisa digunakan sekali, dan mencabut semua sesi lama. SMTP harus aktif agar email reset terkirim.
 

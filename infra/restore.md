@@ -2,7 +2,19 @@
 
 Gunakan backup dengan penanda `COMPLETE`, file deployment `.env` yang sesuai, dan checkout versi yang sama dengan backup. Lakukan pemulihan pada host uji atau deployment kosong. Pastikan node asal tidak menjalankan instance dari backup yang sama ketika node pengganti diaktifkan.
 
-Masuk ke folder backup lalu jalankan `sha256sum -c SHA256SUMS` sebelum memulihkan file.
+Untuk arsip terenkripsi, jalankan di host pemulihan tepercaya dengan folder baru. Hentikan proses jika salah satu langkah gagal.
+
+```bash
+set -euo pipefail
+umask 077
+mkdir pemulihan
+age -d -i backup.key backup.tar.age | tar -xf - -C pemulihan
+cd pemulihan
+test -f COMPLETE
+sha256sum -c SHA256SUMS
+```
+
+Gunakan nama arsip dan lokasi kunci privat yang sesuai. Pulihkan `.env` dari arsip ke deployment tujuan dengan izin `0600` sebelum menjalankan installer. Pertahankan `ZCLOUD_AUTH_ENCRYPTION_KEY` asli agar data 2FA dan integrasi terbaca. Siapkan juga proyek bot dan adapter yang sesuai. Untuk backup lama berbentuk folder, periksa checksum dari folder itu dan gunakan salinan `.env` terpisah. Jangan menimpa deployment aktif.
 
 1. Pulihkan `postgres.dump` ke **database PostgreSQL kosong** dengan `pg_restore --exit-on-error --no-owner`. Pertahankan file dump asli. Arahkan `POSTGRES_DB` di konfigurasi deployment ke database yang dipulihkan. Jalankan migrasi hanya setelah verifikasi awal.
 2. Hentikan agent dan API pada deployment tujuan. Salin `node.sqlite` ke direktori host dari `ZCLOUD_STATE_DIR` dengan mode `0600`. Gunakan direktori state yang kosong agar tidak ada SQLite WAL lama yang ikut terbaca. File ini juga menyimpan kunci pembuka sesi bot.

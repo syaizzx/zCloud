@@ -4,7 +4,6 @@
   "type": "module",
   "engines": { "node": ">=24" },
   "dependencies": {
-    "@itsukichan/baileys": "7.4.0",
     "qrcode-terminal": "0.12.0"
   }
 }

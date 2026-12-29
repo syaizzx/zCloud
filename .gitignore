@@ -20,3 +20,4 @@ next-env.d.ts
 /bot/**/session/
 /bot/**/sessions/
 /bot/data/
+/bot/baileys.mjs

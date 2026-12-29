@@ -25,10 +25,10 @@ Lifecycle API memakai PostgreSQL nyata, tetapi agent WhatsApp dan endpoint Midtr
 
 ## Regresi sesi WhatsApp
 
-Job GitHub Actions `whatsapp-session` menjalankan tes ini pada push dan pull request. Untuk mengulang secara lokal, jalankan dari root repositori. Tes ini membuat sesi sintetis pada tmpfs, menghitung penulisan selama 100 perubahan serentak, memuat ulang sesi, lalu memastikan pembatalan tidak mengembalikan sesi yang sudah dihapus.
+Job GitHub Actions `whatsapp-session` menjalankan tes ini pada push dan pull request. Untuk mengulang secara lokal, jalankan dari root repositori. Tes ini menggunakan adapter tiruan tanpa koneksi WhatsApp. Tes membuat sesi sintetis pada tmpfs, menghitung penulisan selama 100 perubahan serentak, memuat ulang sesi, lalu memastikan pembatalan tidak mengembalikan sesi yang sudah dihapus.
 
 ```bash
-docker build -f runtime/Dockerfile.whatsapp -t zcloud-session-qa .
+bash test/build-session.sh
 docker run --rm --network none --tmpfs /state:uid=1000,gid=1000,mode=0700 \
   --mount "type=bind,src=$PWD/test,dst=/app/test,readonly" \
   -e ZCLOUD_QA_TMPFS=yes zcloud-session-qa node /app/test/fixtures/session-storage.mjs

@@ -2,6 +2,18 @@
 
 Operator menyiapkan proyek di folder `bot/`. Pelanggan membuka **Instance Saya** untuk menyalakan bot dan menghubungkan WhatsApp dari web.
 
+## Adapter WhatsApp
+
+Operator memilih dan meninjau pustaka sendiri. Tambahkan versi yang sudah ditinjau ke `bot/package.json` dan perbarui `bot/package-lock.json` dengan `npm --prefix bot install --ignore-scripts --package-lock-only`. Buat file lokal `bot/baileys.mjs` seperti contoh berikut. Ganti nama paket dengan nama dependensi yang dipilih.
+
+```js
+export {
+  BufferJSON, initAuthCreds, proto, Browsers, DisconnectReason, makeWASocket
+} from 'nama-paket-pilihan';
+```
+
+Adapter harus kompatibel dengan API socket dan format sesi yang dipakai runtime. Uji pairing, reconnect dan pemuatan salinan sesi uji sebelum mengganti versi. Simpan adapter lokal secara terpisah karena Git mengabaikannya. Jangan sertakan kredensial atau sesi di folder bot. Jangan menerima unggahan plugin pelanggan. Semua modul berjalan dalam proses yang dapat membaca data sesi.
+
 ## Sambungkan proyek
 
 1. Salin handler, plugin, aset, dan modul database proyek ke `bot/`. Pertahankan struktur folder yang dibutuhkan oleh impor antarfile.

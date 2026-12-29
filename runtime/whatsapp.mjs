@@ -1,6 +1,6 @@
 import { createServer } from 'node:net';
 import { mkdirSync, rmSync } from 'node:fs';
-import { Browsers, DisconnectReason, makeWASocket } from '@itsukichan/baileys';
+import { Browsers, DisconnectReason, makeWASocket } from '../bot/baileys.mjs';
 import { authSession, removeAuth } from './auth.mjs';
 const { onMessage } = await import('../bot/index.mjs');
 
