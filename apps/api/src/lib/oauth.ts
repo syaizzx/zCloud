@@ -209,7 +209,7 @@ export function registerOAuth(app: FastifyInstance, getSession: Lookup) {
             passwordHash: passwordHash!, emailVerifiedAt: new Date(), emailVerificationRequired: true } });
           userId = user.id;
           await tx.oAuthIdentity.create({ data: { userId, provider, subject: profile.subject } });
-          if (flow.trial) {
+          if (flow.trial && snapshot?.runtimeReady) {
             const play = await tx.plan.findUnique({ where: { slug: 'play' } });
             if (play?.isActive && play.isTrial) await requestTrial(tx, userId, play.id, snapshot);
           }

@@ -28,20 +28,22 @@ cleanup() {
 }
 trap cleanup EXIT
 bash test/backup-worker.sh --save-fixture "$root/data"
+bash test/backup-jobs.sh "$root/data"
 mkdir "$pool" "$root/checkout"
 fallocate -l 1536M "$root/test.xfs"
 mkfs.xfs -K "$root/test.xfs" >/dev/null
 mount -t xfs -o loop,prjquota,nodev,nosuid,noexec "$root/test.xfs" "$pool"
+python3 -IB - "$pool" <<'PY'
+import runpy, sys
+xfs = runpy.run_path("infra/doctor.py")["xfs"]
+assert xfs({"ZCLOUD_XFS_STORAGE_DIR": sys.argv[1]})
+print("PASS doctor XFS")
+PY
 tar --exclude=node_modules --exclude='*.env*' --exclude=baileys.mjs -cf - \
   .dockerignore compose.yml engine runtime infra install.sh restore.sh bot/{package.json,package-lock.json,index.mjs} |
   tar -C "$root/checkout" -xf -
 cp test/fixtures/baileys.mjs "$root/checkout/bot/baileys.mjs"
 cd "$root"
-# Scope the runtime lookup to the QA image, never the VPS's local WhatsApp tag.
-runtime=$(docker build -q -f checkout/runtime/Dockerfile.whatsapp checkout)
-[[ $runtime =~ ^sha256:[a-f0-9]{64}$ ]]
-sed -i "s|^export const runtimeImage = .*|export const runtimeImage = () => '$runtime';|" checkout/engine/docker.mjs
-grep -Fq "runtimeImage = () => '$runtime'" checkout/engine/docker.mjs
 scope=$(cat data/snapshot/node-scope.txt)
 [[ $scope =~ ^[a-f0-9]{32}$ ]]
 volume=$(cat data/snapshot/volumes.txt)
@@ -72,6 +74,19 @@ if recover 2>errors; then exit 1; fi
 test ! -e "$target"
 grep -q 'Mount XFS harus kosong' errors
 unlink "$pool/occupied"
+# An undersized host must fail before the import creates a partial deployment.
+cp -a data/snapshot undersized
+python3 - <<'PY'
+import sqlite3
+with sqlite3.connect("undersized/node.sqlite") as db:
+    db.execute("UPDATE node SET memory_mib = 2147483647")
+db.close()
+PY
+(cd undersized && sha256sum FORMAT .env node-scope.txt postgres.dump node.sqlite volumes.txt volumes/*.tar.gz > SHA256SUMS)
+tar -C undersized -cf - . | age -r "$(age-keygen -y data/identity)" > oversized.age
+if bash checkout/restore.sh oversized.age --identity data/identity --recover "$target" --storage "$pool" 2>errors; then exit 1; fi
+grep -q 'CPU atau RAM host pengganti' errors
+test ! -e "$target"
 recover
 test -f "$target/.restore-ready"
 mkdir "$root/incomplete"
@@ -124,6 +139,7 @@ cli() {
     --entrypoint node agent --disable-warning=ExperimentalWarning engine/cli.mjs "$@"
 }
 test "$(cli node verify-restore)" = "$scope"
+cli node status | python3 -Ic 'import json,sys; assert json.load(sys.stdin)["runtimeReady"] is True'
 # A missing binding must not cause an empty replacement volume to be created.
 docker volume rm "$volume" >/dev/null
 if cli node verify-restore 2>errors; then exit 1; fi

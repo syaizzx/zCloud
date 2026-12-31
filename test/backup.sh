@@ -52,6 +52,13 @@ export root
 run_backup() { bash -c "$(declare -f docker); source backup.sh" qa "$root/out" "$1" "$root"; }
 if run_backup invalid 2>/dev/null; then exit 1; fi
 test ! -e "$root/events"
+for mode in demo panel; do
+  echo "ZCLOUD_MODE=$mode" >> "$root/.env"
+  if run_backup "$recipient" 2>"$root/errors"; then exit 1; fi
+  grep -q 'Backup node memerlukan mode WhatsApp' "$root/errors"
+  test ! -e "$root/events"
+  sed -i '/^ZCLOUD_MODE=/d' "$root/.env"
+done
 export scenario
 cycle=$'stop-api\nstop-agent\nstop-bots\nstart-bots\nstart-agent\nstart-api'
 for scenario in killed-api killed-agent inventory-error busy killed-bot inspect-error transient copy-error resumed idle normal; do

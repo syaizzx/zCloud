@@ -19,7 +19,10 @@ const questions = [
 
 const links = <><a href="#platform">Platform</a><a href="#fitur">Keunggulan</a><a href="#paket">Harga</a><a href="#faq">FAQ</a></>;
 
+export const dynamic = 'force-dynamic';
+
 export default function HomePage() {
+  const panelOnly = process.env.ZCLOUD_MODE === 'panel' || process.env.ZCLOUD_MODE === 'demo';
   return (
     <div className="zc-surface">
       <header className="zc-topbar">
@@ -42,7 +45,8 @@ export default function HomePage() {
             </h1>
             <p className="zc-muted mt-5 max-w-lg text-base leading-7">Jalankan bot WhatsApp di container terisolasi dengan kapasitas sesuai paket. Kelola bot, tautkan nomor, dan lihat log dari satu panel.</p>
             <div className="mt-7 flex flex-wrap gap-3">
-              <Link className="zc-btn zc-btn-primary min-h-12 px-6" href="/daftar?paket=play">Coba gratis 3 hari <ArrowRight size={17} /></Link>
+              {panelOnly ? <p role="status">Panel tersedia untuk dicoba. Hosting WhatsApp, trial dan pembelian belum aktif.</p> :
+                <Link className="zc-btn zc-btn-primary min-h-12 px-6" href="/daftar?paket=play">Coba gratis 3 hari <ArrowRight size={17} /></Link>}
               <a className="zc-btn min-h-12 px-6" href="#paket">Lihat paket harga</a>
             </div>
           </div>
@@ -86,7 +90,7 @@ export default function HomePage() {
                 {[formatCpu(plan.cpuMilli), formatRam(plan.memoryMiB), `${plan.maxSessions} sesi WhatsApp`].map(label =>
                   <li className="flex items-center gap-2" key={label}><Check size={15} className="zc-accent" />{label}</li>)}
               </ul>
-              <Link className={`zc-btn ${plan.isFeatured ? 'zc-btn-primary' : ''}`} href={`/daftar?paket=${plan.slug}`}>{plan.isTrial ? 'Coba Play' : `Pilih ${plan.name}`}</Link>
+              {panelOnly ? <span className="zc-muted text-sm">Belum tersedia</span> : <Link className={`zc-btn ${plan.isFeatured ? 'zc-btn-primary' : ''}`} href={`/daftar?paket=${plan.slug}`}>{plan.isTrial ? 'Coba Play' : `Pilih ${plan.name}`}</Link>}
             </article>)}
           </div>
         </section>
@@ -97,10 +101,10 @@ export default function HomePage() {
             <summary className="cursor-pointer font-bold">{question}</summary><p className="zc-muted mt-2 text-sm leading-relaxed">{answer}</p>
           </details>)}</div>
         </section>
-        <section className="zc-card zc-intro mb-12 flex flex-wrap items-center justify-between gap-5 sm:mb-20">
+        {!panelOnly && <section className="zc-card zc-intro mb-12 flex flex-wrap items-center justify-between gap-5 sm:mb-20">
           <h2 className="zc-title">Siap luncurkan bot <em className="editorial zc-accent">hari ini?</em></h2>
           <Link className="zc-btn zc-btn-primary" href="/daftar?paket=play">Mulai gratis 3 hari <ArrowRight size={16} /></Link>
-        </section>
+        </section>}
       </main>
       <footer className="border-t border-[var(--zc-line)]">
         <div className="zc-muted mx-auto flex max-w-6xl flex-wrap justify-between gap-3 px-4 py-6 text-sm sm:px-6">

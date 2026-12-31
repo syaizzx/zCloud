@@ -2,6 +2,7 @@ import type { PanelUser } from '@/lib/instances';
 
 export type BillingOverview = {
   user: PanelUser & { trialClaim: { status: string; expiresAt: string | null; provisioningIssue?: string | null } | null };
+  panelOnly: boolean;
   checkoutEnabled: boolean;
   subscriptions: {
     id: string;

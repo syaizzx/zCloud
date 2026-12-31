@@ -19,6 +19,7 @@ type Capacity = { storageMiB?: number; cpuMilli: number; memoryMiB: number };
 export default function BillingPage() {
   const router = useRouter();
   const [free, setFree] = useState<Capacity | null>(null);
+  const [runtimeReady, setRuntimeReady] = useState<boolean | null>(null);
   const [availability, setAvailability] = useState<Record<string, boolean | null>>({});
   const [plans, setPlans] = useState<PlanItem[]>([]);
   const [overview, setOverview] = useState<BillingOverview | null>(null);
@@ -54,13 +55,14 @@ export default function BillingPage() {
 
   const loadAvailability = useCallback(async (signal: AbortSignal) => {
     try {
-      const result = await panelRequest<{ free: Capacity | null; available: Record<string, boolean | null> }>('/api/billing/availability', { signal });
+      const result = await panelRequest<{ free: Capacity | null; runtimeReady: boolean; available: Record<string, boolean | null> }>('/api/billing/availability', { signal });
       if (!signal.aborted) {
+        setRuntimeReady(result.runtimeReady === true);
         setAvailability(result.available);
         setFree(result.free);
       }
     } catch {
-      if (!signal.aborted) { setAvailability({}); setFree(null); }
+      if (!signal.aborted) { setAvailability({}); setFree(null); setRuntimeReady(false); }
     }
   }, []);
   usePolling(loadAvailability, 10_000, true, revision);
@@ -129,7 +131,7 @@ export default function BillingPage() {
       <div className="mb-6">
         <h1 className="zc-title">Billing &amp; Paket</h1>
         <p className="mt-0.5 text-sm text-slate-500">
-          {overview?.checkoutEnabled
+          {runtimeReady === false ? 'Layanan WhatsApp belum siap. Pembelian, perpanjangan, upgrade dan trial sementara tidak tersedia.' : overview?.checkoutEnabled
             ? 'Bayar paket bulanan untuk membuat instance otomatis, atau ajukan trial Play.'
             : 'Ajukan trial Play atau buat invoice paket bulanan. Pembayaran online belum aktif.'}
         </p>
@@ -151,7 +153,7 @@ export default function BillingPage() {
         </div>
       )}
 
-      <p className="zc-muted mb-4 text-sm">Kapasitas dicadangkan hingga 30 menit setelah invoice dibuat. Bayar sebelum jatuh tempo.</p>
+      {runtimeReady && <p className="zc-muted mb-4 text-sm">Kapasitas dicadangkan hingga 30 menit setelah invoice dibuat. Bayar sebelum jatuh tempo.</p>}
       {renewable.length > 0 && (
         <section id="perpanjangan" className="mb-6 zc-card p-4 sm:p-5">
           <h2 className="font-semibold">Perpanjang atau upgrade</h2>
@@ -163,7 +165,7 @@ export default function BillingPage() {
                   <p className="font-semibold">{sub.managedInstance?.name ?? sub.label ?? sub.plan.name}</p>
                   <p className="text-xs text-slate-600">{sub.plan.name} · Berakhir {formatDate(sub.expiresAt)} · {formatIDR(sub.plan.priceIDR)}</p>
                 </div>
-                {canRenew(sub) && <button type="button" disabled={busySlug !== null} onClick={() => void handleOrder(sub.plan.slug, sub.id)}
+                {canRenew(sub) && <button type="button" disabled={!runtimeReady || busySlug !== null} onClick={() => void handleOrder(sub.plan.slug, sub.id)}
                   className="rounded-xl bg-[#1948c8] px-3 py-2 font-semibold text-white disabled:opacity-50">
                   {busySlug === sub.id + ':' + sub.plan.slug ? 'Memproses…' : 'Perpanjang bot ini'}
                 </button>}
@@ -184,7 +186,7 @@ export default function BillingPage() {
                         </div>
                         <button type="button" className="zc-btn" disabled={!enough || busySlug !== null}
                           onClick={() => void handleOrder(plan.slug, sub.id, quote.amountIDR)}>
-                          {!free ? 'Memeriksa kapasitas…' : !enough ? 'Kapasitas penuh' : 'Upgrade ke ' + plan.name}
+                          {runtimeReady === false ? 'Belum tersedia' : !free ? 'Memeriksa kapasitas…' : !enough ? 'Kapasitas penuh' : 'Upgrade ke ' + plan.name}
                         </button>
                       </div>;
                     })}
@@ -199,7 +201,7 @@ export default function BillingPage() {
       <section className="mb-6 grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
         {plans.map(plan => {
           const stock = availability[plan.slug];
-          const disabled = stock !== true || (plan.isTrial && trialClaimed) || busySlug !== null;
+          const disabled = !runtimeReady || stock !== true || (plan.isTrial && trialClaimed) || busySlug !== null;
           return (
             <article
               key={plan.slug}
@@ -210,7 +212,7 @@ export default function BillingPage() {
               }`}
             >
               <h2 className="text-base font-semibold">{plan.name}</h2>
-              <p className="mt-1 text-xs text-slate-500">{stock === true ? 'Kapasitas tersedia saat ini' : stock === false ? 'Kapasitas penuh' : 'Memeriksa kapasitas…'}</p>
+              <p className="mt-1 text-xs text-slate-500">{runtimeReady === false ? 'Layanan belum siap' : stock === true ? 'Kapasitas tersedia saat ini' : stock === false ? 'Kapasitas penuh' : 'Memeriksa kapasitas…'}</p>
               <p className="mt-1 text-xs text-slate-500">{plan.description}</p>
               <p className="mt-3 text-2xl font-bold tracking-tight">
                 {formatIDR(plan.priceIDR)}
@@ -235,7 +237,7 @@ export default function BillingPage() {
               >
                 {busySlug === plan.slug
                   ? 'Memproses...'
-                  : stock === false ? 'Kapasitas penuh' : stock !== true ? 'Memeriksa kapasitas…' : plan.isTrial
+                  : runtimeReady === false ? 'Belum tersedia' : stock === false ? 'Kapasitas penuh' : stock !== true ? 'Memeriksa kapasitas…' : plan.isTrial
                     ? overview?.user.trialClaim?.status === 'REJECTED' ? 'Trial ditolak' : trialClaimed ? 'Sudah diklaim' : 'Mulai Trial Play'
                     : `${overview?.checkoutEnabled ? 'Beli' : 'Buat Invoice'} ${plan.name}`}
               </button>
@@ -279,7 +281,7 @@ export default function BillingPage() {
                         <Link className="mt-1 block text-xs text-[#1948c8]" href={`/instances/${inv.subscription.managedInstance.id}`}>Lihat instance</Link>
                       )}
                       {overview?.checkoutEnabled && inv.status === 'PENDING' && (
-                        <button type="button" disabled={busySlug !== null} onClick={() => void resumeCheckout(inv.id)}
+                        <button type="button" disabled={!runtimeReady || busySlug !== null} onClick={() => void resumeCheckout(inv.id)}
                           className="mt-1 block text-xs font-semibold text-[#1948c8] disabled:opacity-50">Bayar invoice</button>
                       )}
                     </td>

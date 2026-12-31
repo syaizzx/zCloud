@@ -63,6 +63,17 @@ def check_files(archive, directory, require):
             require((info.st_uid, info.st_gid) == (item.uid, item.gid), "Pemilik file volume tidak cocok.")
 
 
+def check_engine(info, cpu, memory, require):
+    require(all(type(n) is int and n > 0 for n in (cpu, memory, info.get("NCPU"), info.get("MemTotal"))),
+            "Kapasitas CPU atau RAM node atau Docker tidak valid.")
+    limits = {"CpuCfsQuota": "CPU", "MemoryLimit": "RAM", "SwapLimit": "swap", "PidsLimit": "PID"}
+    missing = [name for key, name in limits.items() if info.get(key) is not True]
+    require(not missing, "Docker tujuan tidak mendukung batas " + ", ".join(missing)
+            + ". Periksa cgroup daemon Docker sebelum pemulihan.")
+    require(info["NCPU"] * 1000 >= cpu and info["MemTotal"] // MIB >= memory,
+            "CPU atau RAM host pengganti lebih kecil dari alokasi node asal.")
+
+
 def recover(stage, target, storage, require):
     print("Memeriksa target, Docker, kapasitas dan XFS.", flush=True)
     require(target.parent.stat().st_uid == 0 and re.fullmatch(r"/[-a-zA-Z0-9_./]+", str(target)),
@@ -79,6 +90,8 @@ def recover(stage, target, storage, require):
     budget = shutil.disk_usage(storage).free * 9 // (10 * MIB)
     with contextlib.closing(sqlite3.connect((stage / "node.sqlite").as_uri() + "?immutable=1", uri=True)) as db:
         db.execute("PRAGMA trusted_schema=OFF")
+        cpu, memory = db.execute("SELECT cpu_milli, memory_mib FROM node").fetchone()
+        check_engine(json.loads(run("docker", "info", "--format", "{{json .}}")), cpu, memory, require)
         rows = db.execute("SELECT id, storage_mib, storage_project, desired, runtime FROM instances").fetchall()
         require(all(0 < size <= 99999999 and desired in ("running", "stopped") and runtime == "whatsapp"
                     for _, size, _, desired, runtime in rows), "Instance belum stabil atau runtime tidak didukung.")
@@ -99,13 +112,9 @@ def recover(stage, target, storage, require):
                 and project + "_pg_data" not in volumes and not any(storage.iterdir()),
                 "Resource tujuan sudah ada.")
         print("Menguji adapter tanpa jaringan dan membangun helper kuota.", flush=True)
-        image = run("docker", "build", "-q", "-f", "runtime/Dockerfile.whatsapp", ".")
-        run("docker", "run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL",
-            "--security-opt", "no-new-privileges", "--memory", "256m", "--pids-limit", "48",
-            image, "node", "--input-type=module", "-e",
-            "import {BufferJSON,initAuthCreds,proto,Browsers,DisconnectReason,makeWASocket} from '../bot/baileys.mjs';"
-            "import {onMessage} from '../bot/index.mjs';"
-            "if (![onMessage,makeWASocket,initAuthCreds].every(x=>typeof x==='function')) process.exit(1)")
+        runtime = run("bash", "infra/prepare-runtime.sh")
+        require(re.fullmatch("sha256:[0-9a-f]{64}", runtime), "ID image WhatsApp tidak valid.")
+        config += f"ZCLOUD_WHATSAPP_IMAGE_ID={runtime}\n"
         helper = run("docker", "build", "-q", "-f", "engine/Dockerfile.quota", "engine")
         require(re.fullmatch("sha256:[0-9a-f]{64}", helper), "Build helper XFS gagal.")
         target.mkdir(mode=0o700)

@@ -1,0 +1,15 @@
+services:
+  agent:
+    profiles: [disabled]
+    volumes: !reset []
+  web:
+    environment:
+      ZCLOUD_MODE: panel
+  api:
+    depends_on: !override
+      postgres:
+        condition: service_healthy
+    volumes: !reset []
+    environment:
+      ZCLOUD_AGENT_SOCKET: ""
+      ZCLOUD_MODE: panel

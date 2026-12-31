@@ -18,8 +18,10 @@ export async function lockCapacity(tx: Prisma.TransactionClient) {
 // snapshots spanning that handoff instead of counting the slot as free.
 export async function capacitySnapshot() {
   const { revision } = await prisma.capacityRevision.findUniqueOrThrow({ where: { id: 1 } });
-  const { available } = await agent<{ available: { cpu_milli: number; memory_mib: number; storage_mib?: number } }>('capacity');
-  return { revision, available };
+  const { available, runtimeReady } = await agent<{
+    runtimeReady?: boolean; available: { cpu_milli: number; memory_mib: number; storage_mib?: number };
+  }>('capacity');
+  return { revision, available, runtimeReady: runtimeReady === true };
 }
 
 // Public registration can reuse an observation. Admission still checks the
@@ -40,6 +42,7 @@ export async function allocationChanged(tx: Prisma.TransactionClient) {
 }
 
 export async function freeCapacity(tx: Prisma.TransactionClient, snapshot: Snapshot, exceptInvoice?: string, exceptTrial?: string) {
+  if (!snapshot.runtimeReady) return null;
   const { revision } = await tx.capacityRevision.findUniqueOrThrow({ where: { id: 1 } });
   if (revision !== snapshot.revision) return null;
   const holds = await tx.invoice.findMany({

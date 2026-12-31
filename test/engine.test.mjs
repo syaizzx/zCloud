@@ -4,9 +4,23 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { whatsappReady } from '../engine/docker.mjs';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { allocation, atomic, getInstance, openStore, reserve, saveNode, savePlan, setDesired, setParked, upgradePlan } from '../engine/store.mjs';
+
+test('only the validated runtime image can enable sales', t => {
+  t.mock.property(process, 'env', { ...process.env, ZCLOUD_WHATSAPP_IMAGE_ID: '' });
+  assert.equal(whatsappReady(() => 'old-image'), false);
+  const image = 'sha256:' + 'a'.repeat(64);
+  process.env.ZCLOUD_WHATSAPP_IMAGE_ID = image;
+  assert.equal(whatsappReady(() => { throw new Error('missing'); }), false);
+  assert.equal(whatsappReady(() => 'sha256:' + 'b'.repeat(64)), false);
+  assert.equal(whatsappReady(args => {
+    assert.equal(args[2], image);
+    return image;
+  }), true);
+});
 
 test('archiving frees resources and keeps the original instance and session key', () => {
   const directory = mkdtempSync(join(tmpdir(), 'zcloud-engine-test-'));

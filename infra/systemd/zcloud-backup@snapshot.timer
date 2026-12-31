@@ -1,0 +1,9 @@
+[Unit]
+Description=Scheduled zCloud snapshot during the maintenance window
+
+[Timer]
+OnCalendar=*-*-* 19:00:00 UTC
+Persistent=false
+
+[Install]
+WantedBy=timers.target

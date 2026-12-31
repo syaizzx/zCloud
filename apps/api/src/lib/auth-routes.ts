@@ -73,7 +73,7 @@ export function registerAuthRoutes(app: FastifyInstance) {
           skipDuplicates: true, select: { id: true },
         });
         if (!user) return true;
-        if (planSlug === 'play') {
+        if (planSlug === 'play' && snapshot?.runtimeReady) {
           const playPlan = await tx.plan.findUnique({ where: { slug: 'play' } });
           if (playPlan?.isActive && playPlan.isTrial) await requestTrial(tx, user.id, playPlan.id, snapshot);
         }

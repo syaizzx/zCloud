@@ -4,6 +4,12 @@ set -Eeuo pipefail
 (( EUID == 0 ))
 umask 077
 cd "$(dirname "$0")/.."
+drill=false
+if [[ ${1:-} == --save-drill ]]; then
+  [[ $# == 2 && $2 == /* && ! -e $2 && ! -L $2 ]] || exit 1
+  [[ $(realpath -m -- "$2") != "$PWD/"* ]] || { echo "Simpan fixture di luar repository." >&2; exit 1; }
+  drill=true
+fi
 repo=$PWD
 project="zcworker$(openssl rand -hex 10)"
 root=$(mktemp -d)
@@ -36,9 +42,10 @@ chgrp 1000 socket
 tar -C "$repo" --exclude=node_modules --exclude=dist --exclude='.env*' -cf - \
   .dockerignore package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json \
   apps/api apps/web/package.json engine packages/database | tar -C build -xf -
-# Pin the disposable agent to a unique image. Never read or replace the live runtime tag.
-sed -i "s|^export const runtimeImage = .*|export const runtimeImage = () => '$project:runtime';|" build/engine/docker.mjs
-grep -Fq "runtimeImage = () => '$project:runtime'" build/engine/docker.mjs
+# Exercise migration and seed from a private checkout (umask 077).
+chmod 0600 build/{package.json,pnpm-lock.yaml,pnpm-workspace.yaml,tsconfig.base.json} \
+  build/{apps/api,packages/database}/{package.json,tsconfig.json}
+chmod -R go-rwx build/packages/database/prisma
 cat > runtime/Dockerfile <<'IMAGE'
 FROM node:24.13.0-alpine
 RUN mkdir /state && touch /state/.keep && chown -R node:node /state
@@ -53,7 +60,15 @@ writeFileSync('/state/checking', '');
 await new Promise(resolve => setTimeout(resolve, 8000));
 console.log(JSON.stringify({ state: 'unpaired' }));
 CONTROL
-docker build -q -t "$project:runtime" runtime
+if "$drill"; then
+  mkdir runtime/{bot,runtime}
+  cp "$repo/runtime/auth.mjs" runtime/runtime/
+  cp "$repo/test/fixtures/baileys.mjs" runtime/bot/baileys.mjs
+  printf '%s\n' 'COPY --chown=node:node runtime/ /runtime/' 'COPY --chown=node:node bot/ /bot/' >> runtime/Dockerfile
+fi
+image=$(docker build -q -t "$project:runtime" runtime)
+[[ $image =~ ^sha256:[a-f0-9]{64}$ ]]
+printf 'ZCLOUD_WHATSAPP_IMAGE_ID=%s\n' "$image" >> .env
 cat > compose.yml <<'YAML'
 networks:
   default:
@@ -67,6 +82,7 @@ services:
     init: true
     volumes: ["/var/run/docker.sock:/var/run/docker.sock", "./state:/state", "./socket:/socket"]
     environment:
+      ZCLOUD_WHATSAPP_IMAGE_ID: ${ZCLOUD_WHATSAPP_IMAGE_ID:?}
       ZCLOUD_STATE_DIR: /state
       ZCLOUD_AGENT_SOCKET: /socket/agent.sock
       ZCLOUD_AGENT_GROUP: "1000"
@@ -97,6 +113,19 @@ agent() { "${compose[@]}" exec -T agent node --disable-warning=ExperimentalWarni
 "${compose[@]}" build
 "${compose[@]}" up -d --wait postgres agent
 agent node bootstrap >/dev/null
+agent node status | python3 -Ic 'import json,sys; assert json.load(sys.stdin)["runtimeReady"] is True'
+python3 -IB - "$repo" "$image" "$("${compose[@]}" ps -q agent)" <<'PY'
+from pathlib import Path
+import runpy, sys
+repo, image, cid = sys.argv[1:]
+doctor = runpy.run_path(repo + "/infra/doctor.py")
+assert doctor["agent"](Path.cwd(), {"ZCLOUD_AGENT_DIR": str(Path.cwd() / "socket")})
+assert doctor["runtime"](cid, {"ZCLOUD_WHATSAPP_IMAGE_ID": image})
+other = doctor["run"]("docker", "inspect", "--type=container", "--format", "{{.Image}}", cid)
+assert not doctor["runtime"](cid, {"ZCLOUD_WHATSAPP_IMAGE_ID": other})
+print("PASS doctor agent and runtime")
+PY
+if "$drill"; then agent node set drill --cpu-milli 750 --memory-mib 1024 >/dev/null; fi
 scope=$(agent node scope)
 [[ $scope =~ ^[a-f0-9]{32}$ ]]
 "${compose[@]}" run --rm --no-deps -T api sh -ec 'pnpm db:migrate && pnpm db:seed' >/dev/null
@@ -111,6 +140,9 @@ INSERT INTO payments (id,"invoiceId",provider,"externalId","amountIDR",status,"p
 SQL
 age-keygen -o identity 2>/dev/null
 "${compose[@]}" up -d api
+if "$drill"; then
+  "${compose[@]}" exec -T -w /app/apps/api api node --input-type=module < "$repo/test/fixtures/drill-account.mjs" > account.json
+fi
 identity=$(printf invoice | sha256sum | cut -c1-32)
 bot="zc-$scope-order-${identity:0:26}"
 for _ in {1..150}; do
@@ -118,8 +150,30 @@ for _ in {1..150}; do
   sleep .4
 done
 docker exec "$bot" test -e /state/checking
+if "$drill"; then
+  docker exec -i "$bot" node --input-type=module <<'JS'
+import { authSession } from '/runtime/auth.mjs';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+const auth = authSession();
+await auth.update({ registered: true, recoveryTest: 'synthetic-only' });
+await auth.persist();
+mkdirSync('/state/bot', { recursive: true });
+writeFileSync('/state/bot/config.json', JSON.stringify({ fixture: 'qa' }));
+const db = new DatabaseSync('/state/bot/fixture.sqlite');
+db.exec("CREATE TABLE marker (value TEXT); INSERT INTO marker VALUES ('before-snapshot')");
+db.close();
+JS
+  date +%s > checkpoint
+fi
 test "$(sql -c 'SELECT count(*) FROM subscriptions')" = 0
-bash "$repo/backup.sh" "$root/out" "$(age-keygen -y identity)" "$root"
+if [[ ${1:-} == --save-fixture ]]; then
+  ZCLOUD_BACKUP_DEPLOYMENT="$root" ZCLOUD_BACKUP_DIR="$recovery/queue" \
+    ZCLOUD_BACKUP_RECIPIENT="$(age-keygen -y identity)" python3 -IB "$repo/infra/backup_jobs.py" snapshot
+  ln -s "$recovery/queue/pending" out
+else
+  bash "$repo/backup.sh" "$root/out" "$(age-keygen -y identity)" "$root"
+fi
 bash "$repo/restore.sh" out/*.tar.age --identity identity --prepare "$recovery/restored"
 ln -s "$recovery/restored" restored
 (cd restored && sha256sum -c SHA256SUMS >/dev/null && test -f COMPLETE)
@@ -160,4 +214,12 @@ if [[ ${1:-} == --save-fixture ]]; then
   mkdir -m 700 "$2"
   cp -a "$recovery/restored" "$2/snapshot"
   cp identity "$2/identity"
+  cp out/*.tar.age "$2/"
+fi
+
+if "$drill"; then
+  mkdir -m 700 "$2"
+  cp identity account.json checkpoint out/*.tar.age "$2/"
+  (cd restored && sha256sum .env node.sqlite postgres.dump volumes/*.tar.gz) > "$2/expected"
+  date +%s > "$2/cutoff"
 fi

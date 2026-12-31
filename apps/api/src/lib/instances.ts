@@ -13,6 +13,7 @@ type EngineInstance = {
 };
 type Resources = { cpu_milli: number; memory_mib: number };
 type NodeCapacity = {
+  runtimeReady?: boolean;
   disk?: { budget: number; allocated: number; legacy: number };
   node: (Resources & { name: string }) | null;
   physical?: Resources;
@@ -179,6 +180,8 @@ export function registerManagedInstances(app: FastifyInstance, getSession: Sessi
     ]);
     return {
       agentOnline: instances !== null || capacity !== null,
+      mode: process.env.ZCLOUD_MODE ?? 'whatsapp',
+      runtimeReady: capacity?.runtimeReady === true,
       node: capacity?.node ? {
         name: capacity.node.name, disk: capacity.disk,
         cpuMilli: capacity.node.cpu_milli, memoryMiB: capacity.node.memory_mib,

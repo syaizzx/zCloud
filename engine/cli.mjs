@@ -1,4 +1,5 @@
 import { serviceStatus } from './service-status.mjs';
+import { execFileSync } from 'node:child_process';
 import { createReadStream, mkdtempSync, rmSync } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { homedir, tmpdir } from 'node:os';
@@ -6,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { storageCapacity, allocation, atomic, getInstance, getNode, openStore, reserve, saveNode, savePlan, setDesired, setParked, upgradePlan } from './store.mjs';
-import { applyDesired, collectUsage, configureDisk, containerId, docker, inspectContainer, physicalCapacity, prepareSessionVolume, requireNodeEngine, replaceRuntime, resources, runtimeImage } from './docker.mjs';
+import { applyDesired, collectUsage, configureDisk, containerId, docker, inspectContainer, physicalCapacity, prepareSessionVolume, requireNodeEngine, replaceRuntime, resources, runtimeImage, whatsappReady } from './docker.mjs';
 
 const help = `zCloud node engine (akses operator Docker)
   node set ID --cpu-milli NUM --memory-mib NUM
@@ -124,8 +125,12 @@ async function main(argv) {
   if (group === 'runtime' && action === 'build' && raw.length <= 1) {
     const runtime = runtimeName(raw[0]);
     const directory = fileURLToPath(new URL('../runtime/', import.meta.url));
-    const context = runtime === 'whatsapp' ? fileURLToPath(new URL('../', import.meta.url)) : directory;
-    return docker(['build', '--file', join(directory, `Dockerfile.${runtime}`), '--tag', runtimeImage(runtime), context], undefined, true);
+    if (runtime === 'whatsapp') {
+      const helper = fileURLToPath(new URL('../infra/prepare-runtime.sh', import.meta.url));
+      const image = execFileSync('bash', [helper], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
+      return docker(['tag', image, 'zcloud-whatsapp:local']);
+    }
+    return docker(['build', '--file', join(directory, `Dockerfile.${runtime}`), '--tag', `zcloud-${runtime}:local`, directory], undefined, true);
   }
   const path = process.env.ZCLOUD_STATE_DIR ?? join(process.env.XDG_STATE_HOME ?? join(homedir(), '.local', 'state'), 'zcloud');
   process.umask(0o077);
@@ -222,7 +227,7 @@ async function main(argv) {
       const physical = requireNodeEngine(node);
       const allocated = allocation(db);
       const disk = storageCapacity(db);
-      return show({ node, physical, allocated, disk, available: {
+      return show({ node, physical, allocated, disk, runtimeReady: whatsappReady(), available: {
         storage_mib: disk?.available,
         cpu_milli: node.cpu_milli - allocated.cpu_milli,
         memory_mib: node.memory_mib - allocated.memory_mib,

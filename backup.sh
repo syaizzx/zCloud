@@ -13,6 +13,9 @@ mkdir -p -- "$1"
 destination=$(cd -- "$1" && pwd -P)
 cd -- "${3:-/opt/zcloud}"
 [[ -f .zcloud-install && -f .env ]] || fail 'Folder deployment zCloud tidak ditemukan.'
+if grep -Eq '^ZCLOUD_MODE=(demo|panel)$' .env; then
+  fail 'Backup node memerlukan mode WhatsApp. Cadangkan PostgreSQL dan .env panel secara terpisah.'
+fi
 grep -q "^ZCLOUD_AUTH_ENCRYPTION_KEY=." .env || fail "Kunci enkripsi panel tidak ditemukan di .env."
 exec 9>.install.lock
 flock -n 9 || fail 'Installer atau backup lain sedang berjalan.'

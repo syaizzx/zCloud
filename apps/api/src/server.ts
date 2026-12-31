@@ -1,3 +1,4 @@
+import { registerHealth, workerClock } from './lib/health.js';
 import { registerServiceNotices } from './lib/service-notices.js';
 import { oauthProviders, registerOAuth } from './lib/oauth.js';
 import { registerEmailVerification } from './lib/email-verification.js';
@@ -30,11 +31,8 @@ app.addHook('onSend', async (_request, reply, payload) => {
   return payload;
 });
 
-app.get('/healthz', async (_request, reply) => {
-  try { await prisma.$queryRaw`SELECT 1`; }
-  catch { return reply.code(503).send({ status: 'unavailable', service: 'zcloud-api' }); }
-  return { status: 'ok', service: 'zcloud-api', uptimeSeconds: Math.floor(process.uptime()) };
-});
+const worker = workerClock();
+registerHealth(app, worker.age);
 
 app.setErrorHandler((error, request, reply) => {
   if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
@@ -58,7 +56,7 @@ registerAccountSecurity(app, request => getSession(request, true));
 registerOAuth(app, getSession);
 registerOperatorAuth(app, getSession, oauthProviders);
 registerManagedInstances(app, getSession);
-const wakeProvisioning = startProvisioning(app);
+const wakeProvisioning = startProvisioning(app, worker.progress);
 registerCheckout(app, wakeProvisioning);
 registerOperatorReview(app, getSession, wakeProvisioning);
 

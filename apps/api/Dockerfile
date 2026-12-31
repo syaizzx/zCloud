@@ -9,6 +9,11 @@ RUN pnpm install --frozen-lockfile --ignore-scripts --filter @zcloud/api...
 COPY packages/database/ ./packages/database/
 COPY apps/api/ ./apps/api/
 RUN pnpm --filter @zcloud/database db:generate && pnpm --filter @zcloud/database build && pnpm --filter @zcloud/api build
+# A checkout made with umask 077 can leave COPY sources readable only by root.
+# The installer runs pnpm, Prisma migrations and the seed as the node user.
+RUN chmod 0644 package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json \
+    apps/api/package.json apps/api/tsconfig.json packages/database/package.json packages/database/tsconfig.json \
+    && chmod -R a+rX packages/database/prisma
 USER node
 ENV API_PORT=4000
 EXPOSE 4000

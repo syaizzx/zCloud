@@ -36,6 +36,7 @@ test('registration, operator security, upgrades, last-slot race, payment retries
   const instances = new Map();
   let failure = 0;
   let disk = 1024;
+  let runtimeReady = true;
   const agent = createServer(async (request, response) => {
     let content = '';
     for await (const chunk of request) content += chunk;
@@ -46,6 +47,7 @@ test('registration, operator security, upgrades, last-slot race, payment retries
     };
     if (action === 'list') return send([]);
     if (action === 'capacity') return send({
+      runtimeReady,
       node: { name: 'lokal', cpu_milli: 1500, memory_mib: 3072 },
       available: { storage_mib: disk, cpu_milli: 1000, memory_mib: 2560 },
       physical: { engine_id: 'fixture-engine', cpu_milli: 2000, memory_mib: 4096 },
@@ -288,6 +290,20 @@ test('registration, operator security, upgrades, last-slot race, payment retries
     }
 
     disk = 4096;
+    // An old agent (no readiness field) or a missing validated image cannot sell a slot.
+    for (const state of [undefined, false]) {
+      runtimeReady = state;
+      const status = await get('/api/billing/availability', stranger);
+      assert.equal(status.runtimeReady, false);
+      assert.equal(status.available.starter, false);
+      assert.equal(status.available.play, false);
+      for (const plan of ['starter', 'play']) {
+        assert.equal((await post('/api/billing/orders', { plan }, stranger)).status, 503);
+      }
+    }
+    assert.equal(await db.invoice.count(), 0);
+    assert.equal(await db.trialClaim.count({ where: { user: { email: 'other@example.test' } } }), 0);
+    runtimeReady = true;
     const newOrders = [randomUUID(), randomUUID()].map(idempotencyKey => ({ plan: 'starter', idempotencyKey }));
     const results = await Promise.all(newOrders.map(body => post('/api/billing/orders', body, buyer)));
     assert.deepEqual(results.map(r => r.status).sort(), [201, 409]);
@@ -296,11 +312,22 @@ test('registration, operator security, upgrades, last-slot race, payment retries
     const repeat = await post('/api/billing/orders', newOrders[index], buyer);
     assert.equal(repeat.status, 200);
     assert.equal((await repeat.json()).invoice.id, first.invoice.id);
+    runtimeReady = false;
+    assert.equal((await approveInvoice(first.invoice.id)).status, 503);
+    assert.equal(await db.payment.count({ where: { invoiceId: first.invoice.id } }), 0);
+    runtimeReady = true;
     assert.equal((await post('/api/operator/reviews/invoice/' + first.invoice.id,
       { decision: 'approve', password: 'incorrect', code: '000000' }, admin)).status, 403);
     assert.equal((await approveInvoice(first.invoice.id)).status, 200);
     disk = 1024;
     const original = await fulfilled(first.invoice.id);
+    runtimeReady = false;
+    for (const upgrade of [false, true]) {
+      assert.equal((await post('/api/billing/orders', {
+        plan: upgrade ? 'medium' : 'starter', subscriptionId: original.id, upgrade,
+      }, buyer)).status, 503);
+    }
+    runtimeReady = true;
     const originalInvoice = await db.invoice.findFirstOrThrow({ where: { subscriptionId: original.id } });
     const marker = await db.payment.create({ data: {
       invoiceId: originalInvoice.id, provider: 'midtrans', externalId: 'fixture-pending',
@@ -449,7 +476,7 @@ test('registration, operator security, upgrades, last-slot race, payment retries
       return post('/api/billing/webhooks/midtrans', { order_id, gross_amount, status_code: '200', signature_key });
     };
     for (const status of ['expire', 'deny', 'cancel', 'failure']) {
-      const trial = await (await order({ plan: 'medium' })).json();
+      const trial = await (await order({ plan: 'medium' }, stranger)).json();
       await writeFile(env.ZC_TEST_MIDTRANS_STATUS, status);
       assert.equal((await notify(trial.invoice)).status, 200);
       assert.equal((await notify(trial.invoice)).status, 200);
@@ -464,6 +491,9 @@ test('registration, operator security, upgrades, last-slot race, payment retries
     assert.equal(firstSnap.status, 201);
     const snap = await firstSnap.json();
     assert.ok(snap.checkoutUrl?.startsWith('https://app.sandbox.midtrans.com/'));
+    runtimeReady = false;
+    assert.equal((await post('/api/billing/invoices/' + snap.invoice.id + '/checkout', {}, buyer)).status, 503);
+    runtimeReady = true;
     assert.equal((await order({ plan: 'starter' }, stranger)).status, 409);
     await db.invoice.update({ where: { id: snap.invoice.id }, data: { dueAt: new Date(0) } });
     await run(process.execPath, ['--input-type=module', '-e', `

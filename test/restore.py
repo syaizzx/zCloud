@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import io
 import os
+import runpy
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -163,6 +164,18 @@ class Restore(unittest.TestCase):
             with self.subTest(name=name), patch.dict(self.files, {name: data}):
                 self.pack()
                 self.reject(reason)
+
+    def test_replacement_engine(self):
+        check = runpy.run_path(str(REPO / "infra/recover.py"))["check_engine"]
+        info = dict(CpuCfsQuota=True, MemoryLimit=True, SwapLimit=True, PidsLimit=True,
+                    NCPU=2, MemTotal=2048 * restore.MIB)
+        check(info, 2000, 2048, restore.require)
+        for key in ("CpuCfsQuota", "MemoryLimit", "SwapLimit", "PidsLimit"):
+            with self.subTest(key=key), self.assertRaisesRegex(restore.Invalid, "cgroup"):
+                check({**info, key: False}, 1500, 1024, restore.require)
+        for cpu, ram in [(2001, 2048), (2000, 2049), (0, 1024), (1000, -1)]:
+            with self.subTest(cpu=cpu, ram=ram), self.assertRaisesRegex(restore.Invalid, "CPU atau RAM"):
+                check(info, cpu, ram, restore.require)
 
     def test_low_space(self):
         self.pack()

@@ -1,4 +1,4 @@
-import { lockCapacity } from './capacity.js';
+import { capacitySnapshot, lockCapacity } from './capacity.js';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { prisma } from '@zcloud/database';
 import { allowAction } from './login-limit.js';
@@ -61,6 +61,9 @@ export function registerOperatorReview(app: FastifyInstance, getSession: Session
     }
 
     const approve = decision === 'approve';
+    if (approve && !(await capacitySnapshot().catch(() => null))?.runtimeReady) {
+      return reply.code(503).send({ error: 'Layanan WhatsApp belum siap. Persetujuan ditunda.' });
+    }
     let verifiedHash: string | undefined;
     const { password, code } = request.body;
     if (resource === 'invoice' && approve) {

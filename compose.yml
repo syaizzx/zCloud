@@ -35,6 +35,7 @@ services:
       ZCLOUD_AGENT_SOCKET: /run/zcloud-agent/agent.sock
       ZCLOUD_AGENT_GROUP: "1000"
       ZCLOUD_STATE_DIR: /var/lib/zcloud-engine
+      ZCLOUD_WHATSAPP_IMAGE_ID: "${ZCLOUD_WHATSAPP_IMAGE_ID:-}"
       ZCLOUD_STORAGE_BUDGET_MIB: "${ZCLOUD_STORAGE_BUDGET_MIB:-}"
       ZCLOUD_XFS_STORAGE_DIR: "${ZCLOUD_XFS_STORAGE_DIR:-}"
     volumes:
@@ -92,11 +93,12 @@ services:
       - default
       - internal
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/healthz',{signal:AbortSignal.timeout(2000)}).then(r=>{if(!r.ok) process.exitCode=1}).catch(()=>{process.exitCode=1})"]
-      interval: 5s
-      timeout: 3s
+      # BusyBox is already in both Alpine images. Avoid starting Node for every probe.
+      test: ["CMD", "wget", "-q", "-Y", "off", "-T", "4", "-O", "/dev/null", "http://127.0.0.1:4000/readyz"]
+      interval: 10s
+      timeout: 6s
       retries: 5
-      start_period: 10s
+      start_period: 30s
 
   web:
     build:
@@ -118,11 +120,11 @@ services:
       PORT: "3000"
       NODE_ENV: "${NODE_ENV:-production}"
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/',{signal:AbortSignal.timeout(2000)}).then(r=>{if(!r.ok) process.exitCode=1}).catch(()=>{process.exitCode=1})"]
-      interval: 5s
-      timeout: 3s
+      test: ["CMD", "wget", "-q", "-Y", "off", "-T", "4", "-O", "/dev/null", "http://127.0.0.1:3000/healthz"]
+      interval: 10s
+      timeout: 6s
       retries: 5
-      start_period: 10s
+      start_period: 30s
 
   proxy:
     image: caddy:2.10.2-alpine

@@ -11,7 +11,7 @@
 		-Server
 	}
 
-	@data path /api/* /healthz
+	@data path /api/* /healthz /livez /readyz
 	header @data Content-Security-Policy "default-src 'none'; frame-ancestors 'none'"
 
 	handle /api/* {
@@ -20,7 +20,12 @@
 		}
 	}
 
-	handle /healthz {
+	handle /internal/* {
+		respond 404
+	}
+
+	@probes path /healthz /livez /readyz
+	handle @probes {
 		reverse_proxy api:4000
 	}
 

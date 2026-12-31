@@ -49,7 +49,7 @@ export default function DashboardPage() {
           <h1 className="zc-title break-words">{user ? <>Halo, {user.name}.</> : 'Dashboard'}</h1>
           <p className="zc-muted mt-2 text-sm">Pantau instance, langganan, dan tagihan Anda.</p>
         </div>
-        <Link href="/billing" className="zc-btn zc-btn-primary">Pilih Paket <ArrowUpRight size={16} /></Link>
+        <Link href="/billing" className="zc-btn zc-btn-primary">{data?.panelOnly ? 'Lihat Paket' : 'Pilih Paket'} <ArrowUpRight size={16} /></Link>
       </header>
 
       <BillingNotices overview={data} dashboard />
@@ -72,10 +72,10 @@ export default function DashboardPage() {
             {!data ? '—' : user?.trialClaim
               ? ({ PENDING: 'Menunggu kapasitas atau tinjauan operator', APPROVED: provisioningLabel(user.trialClaim.provisioningIssue), REJECTED: 'Ditolak',
                 ACTIVE: 'Aktif', EXPIRED: 'Berakhir', CONVERTED: 'Dikonversi' } as Record<string, string>)[user.trialClaim.status] ?? user.trialClaim.status
-              : 'Belum diklaim'}
+              : data.panelOnly ? 'Belum tersedia' : 'Belum diklaim'}
           </strong>
           <small className="text-xs text-slate-500">
-            {user?.trialClaim?.expiresAt ? `Berakhir ${formatDate(user.trialClaim.expiresAt)}` : 'Gratis 3 hari (1× per akun)'}
+            {user?.trialClaim?.expiresAt ? `Berakhir ${formatDate(user.trialClaim.expiresAt)}` : data?.panelOnly ? 'Hosting belum aktif' : 'Gratis 3 hari (1× per akun)'}
           </small>
         </div>
         <div className="zc-card p-3.5 sm:p-4">
@@ -103,6 +103,8 @@ export default function DashboardPage() {
 
         {!data ? (
           <p className="py-4 text-sm text-slate-500">Memuat data langganan...</p>
+        ) : data.panelOnly ? (
+          <p className="py-4 text-sm text-slate-500">Layanan WhatsApp, pembelian dan trial belum aktif.</p>
         ) : subscriptions.length === 0 ? (
           <p className="py-4 text-sm text-slate-500">
             Belum ada langganan. Pilih paket atau aktifkan trial Play 3 hari di{' '}

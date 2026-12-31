@@ -28,6 +28,8 @@ bash restore.sh backup.tar.age --identity backup.key --prepare "$HOME/zcloud-rec
 
 Gunakan VPS khusus yang kosong dan siapkan Docker Engine lokal pada `/var/run/docker.sock`, Compose v2, `age`, Python 3.11+, serta mount XFS kosong milik root dengan project quota aktif. Gunakan mount persisten yang tersedia sebelum Docker mulai, dengan opsi `prjquota,nodev,nosuid,noexec`. Proses ini tidak memformat disk. Mount harus khusus untuk node pengganti. Jangan pakai pool deployment lain.
 
+Sebelum membuat direktori tujuan, pemulihan memeriksa apakah Docker mendukung pembatasan CPU, RAM, swap dan jumlah proses. CPU dan RAM harus cukup untuk alokasi node asal. Jika pemeriksaan gagal, periksa dukungan cgroup dan kapasitas host pengganti.
+
 1. Gunakan checkout yang sesuai dengan versi backup. [Siapkan adapter dan proyek bot](../bot/README.md#adapter-whatsapp) milik operator. Kode itu harus sudah ditinjau. Uji impor adapter berjalan tanpa jaringan atau akses ke data pelanggan.
 2. Pilih direktori tujuan yang belum ada di bawah direktori tepercaya milik root. Jangan memakai direktori deployment aktif maupun folder hasil `--prepare`. Pastikan kunci privat hanya dapat dibaca pemiliknya.
 3. Jalankan dari checkout dengan nama arsip, lokasi identitas, target dan mount yang sesuai. Skrip memvalidasi ulang arsip dan membersihkan area kerja privat saat selesai.

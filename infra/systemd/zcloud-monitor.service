@@ -1,0 +1,12 @@
+[Unit]
+Description=zCloud local service and storage checks
+After=docker.service
+
+[Service]
+Type=oneshot
+UMask=0077
+StateDirectory=zcloud-monitor
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 -IB /opt/zcloud-tools/infra/monitor.py
+SuccessExitStatus=1
+TimeoutStartSec=140

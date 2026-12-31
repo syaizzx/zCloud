@@ -80,6 +80,7 @@ export function registerBillingRoutes(app: FastifyInstance) {
             target.storageMiB >= sub.plan.storageMiB).map(target => [target.slug, upgradeQuote(sub.plan, target, sub.expiresAt!, now)]))
           : {},
       })),
+      panelOnly: process.env.ZCLOUD_MODE === 'panel' || process.env.ZCLOUD_MODE === 'demo',
       checkoutEnabled: await checkoutEnabled(),
       invoices: invoices.map(inv => ({ ...inv, status: inv.status === 'PENDING' && inv.dueAt <= now ? 'EXPIRED' : inv.status })),
     });
@@ -89,8 +90,11 @@ export function registerBillingRoutes(app: FastifyInstance) {
     const session = await getSession(request);
     if (!session) return reply.code(401).send({ error: 'Belum masuk.' });
     const plans = await prisma.plan.findMany({ where: { isActive: true }, select: { slug: true, cpuMilli: true, memoryMiB: true, storageMiB: true } });
-    const free = await capacitySnapshot().then(snapshot => freeCapacity(prisma, snapshot)).catch(() => null);
-    return { free, available: Object.fromEntries(plans.map(plan => [plan.slug, free ? fits(free, plan) : null])) };
+    const snapshot = await capacitySnapshot().catch(() => null);
+    const runtimeReady = snapshot?.runtimeReady === true;
+    const free = snapshot && await freeCapacity(prisma, snapshot);
+    return { free, runtimeReady, available: Object.fromEntries(plans.map(plan =>
+      [plan.slug, free ? fits(free, plan) : runtimeReady ? null : false])) };
   });
 
   app.post<{ Body: { plan?: string; subscriptionId?: string; upgrade?: boolean; quotedAmountIDR?: number; idempotencyKey?: string } }>(
@@ -134,6 +138,9 @@ export function registerBillingRoutes(app: FastifyInstance) {
       }
 
       const snapshot = await capacitySnapshot().catch(() => null);
+      if (!snapshot?.runtimeReady) {
+        return reply.code(503).send({ error: 'Layanan WhatsApp belum siap. Pesanan dan trial belum tersedia.' });
+      }
       if (plan.isTrial) {
         if (renewalId) return reply.code(409).send({ error: 'Trial Play tidak dapat diperpanjang.' });
         const existingTrial = await prisma.trialClaim.findUnique({ where: { userId: session.user.id } });

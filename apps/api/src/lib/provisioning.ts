@@ -78,7 +78,7 @@ async function provisionInstance(id: string, plan: string, cpu: number, memory: 
   return { engineId, engineIdentity, runtime: 'whatsapp' };
 }
 
-export function startProvisioning(app: FastifyInstance) {
+export function startProvisioning(app: FastifyInstance, progress: () => void) {
   let active: Promise<void> | undefined;
   async function archiveExpired(signal: AbortSignal) {
     const expired = await prisma.managedInstance.findMany({
@@ -89,6 +89,7 @@ export function startProvisioning(app: FastifyInstance) {
     });
     for (const item of expired) {
       signal.throwIfAborted();
+      progress();
       try {
         let missing = false;
         try { await agent('park', item); }
@@ -124,6 +125,7 @@ export function startProvisioning(app: FastifyInstance) {
     });
     for (const invoice of queue) {
       signal.throwIfAborted();
+      progress();
       const { order } = invoice;
       try {
         const prepared = await prisma.$transaction(async tx => {
@@ -215,6 +217,7 @@ export function startProvisioning(app: FastifyInstance) {
     });
     for (const item of candidates) {
       signal.throwIfAborted();
+      progress();
       try {
         const claimed = await prisma.$transaction(async tx => {
           const sub = await lockSubscription(tx, item.subscriptionId!);
@@ -248,6 +251,7 @@ export function startProvisioning(app: FastifyInstance) {
     });
     for (const invoice of queue) {
       signal.throwIfAborted();
+      progress();
       const { order } = invoice;
       const cpu = order.purchasedCpuMilli ?? order.plan.cpuMilli;
       const memory = order.purchasedMemoryMiB ?? order.plan.memoryMiB;
@@ -297,6 +301,7 @@ export function startProvisioning(app: FastifyInstance) {
     });
     for (const trial of queue) {
       signal.throwIfAborted();
+      progress();
       const subscription = trial.subscription;
       if (!subscription) continue;
       const { plan } = subscription;
@@ -355,6 +360,8 @@ export function startProvisioning(app: FastifyInstance) {
       await cleanArchived(signal);
       await prepareOrders(signal);
       await prepareTrials(signal);
+      signal.throwIfAborted();
+      progress();
     }).catch(error => app.log.error(error, 'Rekonsiliasi provisioning gagal.'))
       .finally(() => { active = undefined; });
   }

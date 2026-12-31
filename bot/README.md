@@ -14,12 +14,20 @@ export {
 
 Adapter harus kompatibel dengan API socket dan format sesi yang dipakai runtime. Uji pairing, reconnect dan pemuatan salinan sesi uji sebelum mengganti versi. Simpan adapter lokal secara terpisah karena Git mengabaikannya. Jangan sertakan kredensial atau sesi di folder bot. Jangan menerima unggahan plugin pelanggan. Semua modul berjalan dalam proses yang dapat membaca data sesi.
 
+### Periksa sebelum memasang
+
+Jalankan `sudo bash infra/prepare-runtime.sh` dari root repositori untuk membangun kandidat tanpa mengganti tag runtime yang aktif. Build dapat mengunduh dependensi. Setelah build, pemeriksaan berjalan di container hanya-baca tanpa jaringan, kredensial deployment atau volume pelanggan. Impor modul menjalankan kode tingkat atas, jadi periksa kode dan dependensinya lebih dulu.
+
+Pemeriksaan memerlukan fungsi `onMessage`, `makeWASocket`, `initAuthCreds`, `BufferJSON.replacer`, `BufferJSON.reviver`, `proto.Message.AppStateSyncKeyData.fromObject` dan `Browsers.ubuntu`. Nilai `DisconnectReason.loggedOut` dan `DisconnectReason.restartRequired` harus berupa bilangan bulat.
+
+Installer menjalankan pemeriksaan yang sama sebelum mengganti konfigurasi hosting dan menyimpan ID image yang lolos. Agent memeriksa keberadaan ID tersebut saat membaca kapasitas. Bila image hilang atau agent lama tidak melaporkan kesiapan, pesanan baru dan trial diblokir. Jalankan ulang installer dengan adapter yang sesuai. Pemeriksaan ekspor belum membuktikan pairing, koneksi atau kompatibilitas sesi asli.
+
 ## Sambungkan proyek
 
 1. Salin handler, plugin, aset, dan modul database proyek ke `bot/`. Pertahankan struktur folder yang dibutuhkan oleh impor antarfile.
 2. Cari fungsi proyek yang menerima pesan dan memanggil fitur. Sambungkan fungsi itu dari [`bot/index.mjs`](index.mjs) melalui ekspor `onMessage`. Jika file utama proyek juga membuka koneksi WhatsApp, pisahkan logika penangan pesan supaya dapat memakai koneksi dari zCloud.
 3. Masukkan dependensi produksi yang diperlukan ke `bot/package.json`, lalu perbarui `bot/package-lock.json`. Jika proyek memerlukan komponen native atau program tambahan, pastikan keduanya tersedia di image yang dipakai.
-4. Jalankan `sudo bash install.sh` dari root repo, buat instance uji melalui panel, lalu hubungkan WhatsApp dan uji fitur yang dipasang.
+4. Jalankan `sudo bash install.sh --whatsapp` dari root repo, buat instance uji melalui panel, lalu hubungkan WhatsApp dan uji fitur yang dipasang.
 
 ### Bentuk penghubung
 

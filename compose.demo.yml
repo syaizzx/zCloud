@@ -1,0 +1,13 @@
+services:
+  web:
+    environment:
+      ZCLOUD_MODE: demo
+  api:
+    environment:
+      ZCLOUD_MODE: demo
+  proxy:
+    networks: [default, entry]
+networks:
+  default:
+    internal: true
+  entry: {}

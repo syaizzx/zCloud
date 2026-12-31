@@ -5,7 +5,7 @@
 > Gunakan VPS khusus tanpa layanan penting lain, data uji, dan nomor WhatsApp khusus. Untuk pembayaran, gunakan Midtrans Sandbox.
 >
 > Agent memiliki akses penuh ke Docker socket. Jika penyerang menguasai agent, ia berpotensi menguasai seluruh VPS.
-> Pemulihan ke VPS lain dan penyambungan kembali sesi WhatsApp asli setelah restore belum diuji. Simpan backup di luar VPS dan ikuti [panduan pemulihan](infra/restore.md).
+> Pemulihan ke VM terisolasi sudah diuji dengan data sintetis. Pemulihan di VPS eksternal dan penyambungan kembali sesi WhatsApp asli belum diuji. Simpan backup di luar VPS dan ikuti [panduan pemulihan](infra/restore.md).
 
 zCloud menyediakan panel web untuk menjalankan bot WhatsApp. Operator memasang proyek bot, lalu pelanggan mengelola instance dan menghubungkan nomor WhatsApp miliknya dari web.
 
@@ -66,10 +66,24 @@ git clone https://github.com/syaizzx/zCloud.git
 cd zCloud
 ```
 
-**Sebelum instalasi atau update**, [siapkan adapter WhatsApp](bot/README.md#adapter-whatsapp) di `bot/baileys.mjs` beserta dependensi dan lockfile proyek. Tanpa adapter, installer berhenti. Gunakan VPS khusus dan hanya jalankan kode yang sudah ditinjau operator. Plugin bot dapat membaca sesi pelanggan.
+### Pilih mode instalasi
+
+| Mode | Perintah dari folder repositori | Yang tersedia |
+|---|---|---|
+| Demo lokal | `sudo bash install.sh --demo` | Panel di `http://127.0.0.1:3100` dengan database dan direktori baru. Gunakan akun sintetis. |
+| Panel saja | `sudo bash install.sh --panel-only` | Web, API, Caddy dan PostgreSQL. Bisa diperbarui dan diaktifkan untuk hosting nanti. |
+| Hosting WhatsApp | `sudo bash install.sh --whatsapp` | Panel, agent, XFS, firewall dan runtime bot pilihan operator. |
+
+Demo dan panel memerlukan Docker Compose v2.24.4 atau lebih baru. Keduanya berjalan tanpa adapter, agent dan pool XFS. Pendaftaran tidak memakai hak trial. Pembelian, perpanjangan dan upgrade dinonaktifkan. `backup.sh` khusus untuk hosting dengan node. Sebelum mengubah panel, simpan dump PostgreSQL dan `.env` dalam penyimpanan terenkripsi.
+
+Demo memakai jaringan internal untuk web, API dan database. Hanya Caddy yang menerbitkan port di loopback. Installer menampilkan folder demo yang berisi `admin.credentials`. Gunakan `--port` untuk menghindari benturan. Untuk menghentikan demo, masuk ke folder **demo** tersebut dan jalankan `sudo docker compose stop`. Demo tidak dapat diubah menjadi hosting.
+
+### Aktifkan hosting dengan bot sendiri
+
+[Siapkan adapter WhatsApp](bot/README.md#adapter-whatsapp) di `bot/baileys.mjs` beserta dependensi dan lockfile proyek. Gunakan VPS khusus dan hanya jalankan kode yang sudah ditinjau operator. Plugin bot dapat membaca sesi pelanggan. Dari checkout, gunakan perintah berikut untuk instalasi baru atau untuk mengaktifkan hosting pada panel yang sudah ada. Sertakan `--dir` yang sama jika sebelumnya memakai folder khusus.
 
 ```bash
-sudo bash install.sh
+sudo bash install.sh --whatsapp
 ```
 
 Di terminal, pilih **Domain publik** untuk akses HTTPS dan masukkan domain tanpa awalan `https://`. Untuk tes dari VPS, pilih **Lokal** dan buka `http://127.0.0.1:3000`. Mode **IPv4 publik** menyediakan landing page melalui HTTP.
@@ -93,7 +107,7 @@ Langkah ini dilakukan operator di folder repositori.
 
 1. Salin fitur, plugin, dan aset proyek bot ke folder [`bot/`](bot/).
 2. Sambungkan fungsi penangan pesan dari proyekmu ke [`bot/index.mjs`](bot/index.mjs). Proyek yang saat ini dijalankan dengan perintahnya sendiri perlu disesuaikan lewat fungsi tersebut. Lihat [panduan integrasi bot](bot/README.md).
-3. Jalankan `sudo bash install.sh` untuk memasukkan kode bot ke instalasi. Versi ini dipakai oleh instance yang dibuat setelahnya.
+3. Jalankan `sudo bash install.sh --whatsapp` untuk memasukkan kode bot ke instalasi. Uji koneksi dan pesan pada nomor khusus QA sebelum menerima pelanggan.
 
 Kode bot digunakan bersama. Konfigurasi, database lokal, dan sesi WhatsApp disimpan terpisah per instance. Gunakan `dataDir` saat kode bot membaca atau menulis database dan konfigurasi lokal.
 
@@ -122,11 +136,13 @@ Jalankan dari checkout branch yang sama di VPS.
 git pull --ff-only && sudo bash install.sh
 ```
 
-Jika instalasi awal memakai folder khusus, jalankan installer dengan opsi `--dir` yang sama.
+Jika instalasi awal memakai folder khusus, jalankan installer dengan opsi `--dir` yang sama. Tanpa opsi mode, installer mempertahankan mode panel atau hosting. Instalasi baru tanpa opsi mode dan instalasi versi lama memerlukan adapter. Installer menolak penggantian hosting dengan panel atau demo.
 
 Installer memperbarui image bot yang sedang berjalan satu per satu sambil memakai kembali volume dan kunci sesi yang sama. Jika pemeriksaan kesehatan image baru gagal, installer mencoba menjalankan kembali image sebelumnya dan melaporkan instance yang gagal. Bot yang berhenti menggunakan image terbaru ketika dinyalakan.
 
 ## Backup dan pemulihan akun
+
+Untuk [backup terjadwal dan pemantauan](infra/backup.md), tersedia timer systemd opsional. Arsip terenkripsi dikirim melalui SFTP dan diperiksa ulang. Mesin pemulihan dapat memantau usia salinan dan menguji pemulihan PostgreSQL tiap minggu. Installer tidak mengaktifkannya otomatis.
 
 Jadwalkan backup di jam sepi dan beri tahu pelanggan sebelum mulai. API, agent dan bot aktif berhenti sementara selama penyalinan. Backup dibatalkan jika API, agent atau bot aktif tidak berhenti dengan bersih, atau jika inventaris dan waktu hidup bot berubah selama penyalinan. Hindari operasi Docker dan perintah CLI engine lain selama pemeliharaan. Sediakan ruang untuk salinan sementara di `/var/tmp` dan arsip akhir di tujuan.
 
@@ -159,6 +175,10 @@ Panel admin menampilkan kapasitas fisik yang dilaporkan Docker, anggaran node un
 Buka **Akun** untuk mengganti kata sandi. Operator mengelola pendaftaran dan sesi pelanggan melalui **Panel Admin → Pengguna & Akses**. Installer memasang firewall khusus jaringan bot. Lihat [panduan keamanan VPS](infra/security.md) untuk verifikasi email, penerapan 2FA wajib, dan konfigurasi kuota disk.
 
 ## Troubleshooting
+
+Jalankan `sudo bash doctor.sh --dir /opt/zcloud` dari repositori di VPS untuk memeriksa instalasi tanpa restart atau migrasi. Untuk backup manual, tambahkan `--backup-dir` dengan jalur absolut direktori arsip. Lihat [arti hasil, batas pemeriksaan dan keluaran JSON](infra/doctor.md).
+
+Gunakan `/livez` untuk memeriksa proses API dan `/readyz` untuk menilai kesiapan layanan. Panduan [pemantauan dan peringatan](infra/monitor.md) menjelaskan metrik lokal, ambang disk dan pemberitahuan saat layanan pulih.
 
 | Gejala | Langkah pemeriksaan |
 |---|---|

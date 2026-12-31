@@ -1,0 +1,9 @@
+[Unit]
+Description=Restore the latest zCloud archive on a recovery host
+
+[Timer]
+OnCalendar=Sun *-*-* 06:00:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

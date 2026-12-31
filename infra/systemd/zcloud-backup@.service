@@ -1,0 +1,11 @@
+[Unit]
+Description=zCloud backup %i
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/zcloud/backup.conf
+UMask=0077
+ExecStart=/usr/bin/python3 -IB /opt/zcloud-tools/infra/backup_jobs.py %i
+TimeoutStartSec=infinity
+TimeoutStopSec=180

@@ -5,6 +5,6 @@ export const BufferJSON = {
 };
 export const initAuthCreds = () => ({ registered: false });
 export const proto = { Message: { AppStateSyncKeyData: { fromObject: value => value } } };
-export const Browsers = {};
-export const DisconnectReason = {};
+export const Browsers = { ubuntu: () => ['QA', 'Offline', '1'] };
+export const DisconnectReason = { loggedOut: 401, restartRequired: 515 };
 export function makeWASocket() { throw new Error('QA only'); }

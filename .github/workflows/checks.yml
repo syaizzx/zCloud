@@ -35,18 +35,36 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm lint
       - run: pnpm build
+      - run: pnpm typecheck
       - run: pnpm test
       - run: |
           bash -n install.sh
           bash -n backup.sh
           bash -n restore.sh
-      - run: sudo apt-get update -qq && sudo apt-get install -y age xfsprogs
+          bash -n doctor.sh
+          bash -n test/monitor-docker.sh
+      - run: sudo apt-get update -qq && sudo apt-get install -y age xfsprogs openssh-client
+      - run: systemd-analyze verify infra/systemd/zcloud-backup* infra/systemd/zcloud-monitor.*
       - run: python3 -IB test/restore.py
+      - run: python3 -IB test/doctor.py
+      - run: sudo bash test/doctor-firewall.sh
+      - run: python3 -IB test/monitor.py
+      - name: Verify readiness, local metrics and recovery alerts on an isolated stack
+        timeout-minutes: 10
+        run: sudo bash test/monitor-docker.sh
+      - name: Check API and web probes in isolated containers
+        timeout-minutes: 12
+        run: python3 -IB test/healthcheck.py
+      - name: Validate adapter exports and isolated panel installations
+        timeout-minutes: 15
+        run: |
+          bash test/adapter.sh
+          sudo bash test/panel-install.sh
       - run: sudo bash test/backup.sh
       - name: Verify encrypted backup during API shutdown on a disposable Docker stack
         timeout-minutes: 6
         run: sudo bash test/backup-docker.sh
-      - name: Verify provisioning backup and isolated XFS recovery
+      - name: Verify provisioning backup, SFTP recovery and isolated XFS recovery
         timeout-minutes: 15
         run: sudo bash test/restore-docker.sh
       - run: POSTGRES_PASSWORD=fixture docker compose -f compose.yml -f compose.https.yml config --quiet

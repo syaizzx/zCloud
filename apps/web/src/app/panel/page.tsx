@@ -24,6 +24,8 @@ interface Overview {
 }
 
 interface Inventory {
+  mode: string;
+  runtimeReady: boolean;
   agentOnline: boolean;
   node?: {
     name: string; cpuMilli: number; memoryMiB: number; allocatedCpuMilli: number; allocatedMemoryMiB: number; instances: number;
@@ -121,10 +123,13 @@ export default function OperatorPanel() {
           <p className="zc-muted mt-2 text-sm">Pantau kapasitas VPS, pengajuan, dan instance pelanggan.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {inventory && <StatusBadge label={inventory.node ? 'Agent terhubung' : inventory.agentOnline ? 'Kapasitas Docker tidak tersedia' : 'Agent belum terhubung'} tone={inventory.node ? 'ok' : 'warn'} />}
+          {inventory && <StatusBadge label={inventory.mode === 'demo' ? 'Demo lokal' : inventory.mode === 'panel' ? 'Mode panel' : inventory.node ? 'Agent terhubung' : inventory.agentOnline ? 'Kapasitas Docker tidak tersedia' : 'Agent belum terhubung'} tone={inventory.node ? 'ok' : 'warn'} />}
           {metrics && <Link href="/panel/akses" className="zc-btn"><ShieldCheck size={16} /> Pengguna &amp; Akses <ArrowUpRight size={14} /></Link>}
         </div>
       </header>
+      {inventory && !inventory.runtimeReady && (
+        <p role="status" className="zc-muted mt-4 text-sm">Layanan WhatsApp belum siap. Pembelian dan trial dinonaktifkan.</p>
+      )}
       {(error || loadError) && <p role="alert" className="mt-4 rounded-xl bg-rose-50 p-3 text-sm text-rose-800">{error || loadError}</p>}
       {notice && <p role="status" className="mt-4 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
       {metrics ? <>

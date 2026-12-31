@@ -35,7 +35,15 @@ export function requireNodeEngine(node) {
   return physical;
 }
 
-export const runtimeImage = runtime => `zcloud-${runtime}:local`;
+export const runtimeImage = runtime => (runtime === 'whatsapp' && process.env.ZCLOUD_WHATSAPP_IMAGE_ID) || `zcloud-${runtime}:local`;
+
+export function whatsappReady(inspect = docker) {
+  const image = process.env.ZCLOUD_WHATSAPP_IMAGE_ID;
+  if (!/^sha256:[0-9a-f]{64}$/.test(image ?? '')) return false;
+  try {
+    return inspect(['image', 'inspect', image, '--format', '{{.Id}}']) === image;
+  } catch { return false; }
+}
 
 export function resources(node, row) {
   const name = `zc-${node.scope}-${row.id}`;
