@@ -34,6 +34,7 @@ test('registration, operator security, upgrades, last-slot race, payment retries
   const dir = await mkdtemp(join(tmpdir(), 'zcloud-lifecycle-'));
   const socket = join(dir, 'agent.sock');
   const instances = new Map();
+  let inspectAllocation;
   let failure = 0;
   let disk = 1024;
   let runtimeReady = true;
@@ -54,6 +55,9 @@ test('registration, operator security, upgrades, last-slot race, payment retries
       allocated: { cpu_milli: 500, memory_mib: 512, instances: 1 },
     });
     if (action === 'metrics') return send({ running: 1, samples: [{ identity: 'f'.repeat(32), cpuMilli: 250, memoryMiB: 216 }] });
+    if (action === 'allocation') {
+      return send({ allocated: inspectAllocation ? await inspectAllocation() : instances.has(engineId) });
+    }
     if (action === 'provision') {
       if (failure) return send({}, failure);
       if (!instances.has(engineId)) instances.set(engineId, { identity, paired: false, data: '', parked: false });
@@ -458,10 +462,30 @@ test('registration, operator security, upgrades, last-slot race, payment retries
     // Fast forward the stored counter instead of waiting for nine timer intervals.
     await db.invoice.update({ where: { id: retryId }, data: { provisioningAttempts: 9 } });
     await until(async () => (await db.invoice.findUnique({ where: { id: retryId } })).provisioningIssue === 'review:runtime');
+    // Docker already created this bot, but the API didn't commit its subscription.
+    const stalledIdentity = createHash('sha256').update(retryId).digest('hex').slice(0, 32);
+    const stalledId = 'order-' + stalledIdentity.slice(0, 26);
+    instances.set(stalledId, { identity: stalledIdentity, paired: false, data: 'preserved', parked: false });
+    assert.equal((await operatorAction('queue-refund', retryId)).status, 409);
+    assert.equal(await db.refund.count({ where: { payment: { invoiceId: retryId } } }), 0);
+    // A delayed "no allocation" response cannot override a concurrent operator retry.
+    const inspection = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    inspectAllocation = () => { inspection.resolve(); return release.promise; };
+    const staleRefund = operatorAction('queue-refund', retryId);
+    await Promise.race([inspection.promise, staleRefund.then(() => assert.fail('Inspection was skipped'))]);
     failure = 0;
-    assert.equal((await operatorAction('retry-invoice', retryId)).status, 200);
+    try {
+      assert.equal((await operatorAction('retry-invoice', retryId)).status, 200);
+    } finally {
+      inspectAllocation = undefined;
+      release.resolve(false);
+    }
+    assert.equal((await staleRefund).status, 400);
+    assert.equal(await db.refund.count({ where: { payment: { invoiceId: retryId } } }), 0);
     await fulfilled(retryId);
     assert.equal(instances.size, 1);
+    assert.equal(instances.get(stalledId).data, 'preserved');
 
     await run(process.execPath, ['--input-type=module', '-e', `
       import { prisma } from './packages/database/dist/index.js';

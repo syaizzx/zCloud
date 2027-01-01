@@ -47,7 +47,7 @@ services:
       interval: 1s
       retries: 40
   api:
-    image: node:24.13.0-alpine
+    image: node:24.24.0-alpine
     network_mode: none
     volumes: ["./signals:/signals"]
     command:
@@ -76,8 +76,8 @@ scope=$(agent node scope)
 sql -c "CREATE TABLE marker (id int); INSERT INTO marker VALUES (42);"
 label="io.zcloud.node=$scope"
 volume=$(docker volume create --label "$label" "zc-$scope-late-session")
-idle=$(docker create --network none --label "$label" node:24.13.0-alpine sleep 60)
-late=$(docker create --network none --label "$label" -v "$volume:/data" node:24.13.0-alpine node -e '
+idle=$(docker create --network none --label "$label" node:24.24.0-alpine sleep 60)
+late=$(docker create --network none --label "$label" -v "$volume:/data" node:24.24.0-alpine node -e '
   const fs = require("node:fs")
   process.on("SIGTERM", () => {
     if (fs.existsSync("/data/fail")) process.exit(1)

@@ -130,7 +130,7 @@ export default function BillingPage() {
     <AppShell userName={overview?.user?.name ?? 'Memuat...'} userEmail={overview?.user?.email ?? ''} operator={overview?.user?.role === 'ADMIN'}>
       <div className="mb-6">
         <h1 className="zc-title">Billing &amp; Paket</h1>
-        <p className="mt-0.5 text-sm text-slate-500">
+        <p className="zc-muted mt-0.5 text-sm">
           {runtimeReady === false ? 'Layanan WhatsApp belum siap. Pembelian, perpanjangan, upgrade dan trial sementara tidak tersedia.' : overview?.checkoutEnabled
             ? 'Bayar paket bulanan untuk membuat instance otomatis, atau ajukan trial Play.'
             : 'Ajukan trial Play atau buat invoice paket bulanan. Pembayaran online belum aktif.'}

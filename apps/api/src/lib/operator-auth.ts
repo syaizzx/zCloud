@@ -1,5 +1,5 @@
 import { allowAction } from './login-limit.js';
-import { billingActions, billingReview } from './billing-review.js';
+import { billingActions, billingReview, inspectRefund } from './billing-review.js';
 import { accountMail } from './mail-template.js';
 import { smtpError } from './smtp-error.js';
 import { prisma } from '@zcloud/database';
@@ -71,6 +71,7 @@ export function registerOperatorAuth(app: FastifyInstance, getSession: OperatorL
     if (!actor || !(await verifyPassword(password, actor.passwordHash))) {
       return reply.code(403).send({ error: 'Verifikasi operator tidak valid.' });
     }
+    const inspection = action === 'queue-refund' ? await inspectRefund(reviewId!) : undefined;
     const result: { status: number; error?: string; email?: string; resetLink?: string; smtpTest?: boolean } = await prisma.$transaction(async tx => {
       const now = new Date();
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${session.user.id} FOR UPDATE`;
@@ -83,7 +84,7 @@ export function registerOperatorAuth(app: FastifyInstance, getSession: OperatorL
           latest.passwordHash !== actor.passwordHash || !latest.totpSecret ||
           !(await consumeTotp(tx, latest, code))) return { status: 403 };
 
-      if (billingActions.includes(action)) return billingReview(tx, latest.id, action, reviewId!, reference);
+      if (billingActions.includes(action)) return billingReview(tx, latest.id, action, reviewId!, reference, inspection);
       if (action === 'registration') {
         await tx.authPolicy.update({ where: { id: policyId }, data: { registrationEnabled } });
         await tx.auditLog.create({ data: {
@@ -132,7 +133,8 @@ export function registerOperatorAuth(app: FastifyInstance, getSession: OperatorL
     if (result.status === 400) return reply.code(400).send({ error: result.error });
     if (result.status === 403) return reply.code(403).send({ error: 'Verifikasi operator tidak valid atau kode sudah dipakai.' });
     if (result.status === 404) return reply.code(404).send({ error: 'Pelanggan tidak ditemukan.' });
-    if (result.status === 409) return reply.code(409).send({ error: 'Pengiriman email tidak tersedia untuk akun ini.' });
+    if (result.status === 503) return reply.code(503).send({ error: result.error });
+    if (result.status === 409) return reply.code(409).send({ error: result.error ?? 'Pengiriman email tidak tersedia untuk akun ini.' });
     if (result.status === 429) return reply.code(429).send({ error: 'Batas pengiriman email tercapai.' });
     if (result.email) {
       try {

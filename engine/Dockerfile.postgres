@@ -1,0 +1,8 @@
+# Keep gosu 1.20 from the upstream entrypoint, rebuilt with a patched Go toolchain.
+FROM golang:1.27.5-alpine AS gosu
+RUN CGO_ENABLED=0 GOMAXPROCS=2 go install -trimpath github.com/tianon/gosu@v0.0.0-20261025094355-29b939aa5bd4
+
+FROM postgres:16-alpine
+RUN apk upgrade --no-cache
+COPY --from=gosu /go/bin/gosu /usr/local/bin/gosu
+RUN test "$(gosu postgres id -u)" = "$(id -u postgres)"

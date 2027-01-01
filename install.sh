@@ -413,11 +413,11 @@ if [[ $mode == whatsapp ]]; then
 fi
 "${compose[@]}" up -d --wait --wait-timeout 90 postgres
 if "$activate_restore"; then
-  "${compose[@]}" run --rm --no-deps -T --entrypoint sh api -c 'pnpm db:migrate'
+  "${compose[@]}" run --rm --no-deps -T --entrypoint sh api apps/api/deploy-db.sh
   admin_result=existing
   "${compose[@]}" run --rm --no-deps -T --entrypoint node agent engine/cli.mjs reconcile >/dev/null
 else
-  "${compose[@]}" run --rm --no-deps --entrypoint sh api -c 'pnpm db:migrate && pnpm db:seed'
+  "${compose[@]}" run --rm --no-deps --entrypoint sh api apps/api/deploy-db.sh --seed
   fresh_credentials=false
   if [[ -n "$admin_email" ]]; then
     admin_result=$(printf '%s\n%s\n' "$admin_email" "$admin_password" |

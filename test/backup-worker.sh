@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Disposable host only. The API worker and agent are real. Only WhatsApp is synthetic.
+# Disposable host only. Real API worker and agent, synthetic WhatsApp and payment gateway.
 set -Eeuo pipefail
 (( EUID == 0 ))
 umask 077
@@ -11,6 +11,12 @@ if [[ ${1:-} == --save-drill ]]; then
   drill=true
 fi
 repo=$PWD
+performance=false
+if [[ ${1:-} == --performance || ${1:-} == --soak ]]; then
+  performance=true
+  export TMPDIR=/var/tmp
+  (cd "$TMPDIR" && python3 -IB "$repo/test/performance.py" --preflight)
+fi
 project="zcworker$(openssl rand -hex 10)"
 root=$(mktemp -d)
 recovery=$(mktemp -d)
@@ -47,7 +53,7 @@ chmod 0600 build/{package.json,pnpm-lock.yaml,pnpm-workspace.yaml,tsconfig.base.
   build/{apps/api,packages/database}/{package.json,tsconfig.json}
 chmod -R go-rwx build/packages/database/prisma
 cat > runtime/Dockerfile <<'IMAGE'
-FROM node:24.13.0-alpine
+FROM node:24.24.0-alpine
 RUN mkdir /state && touch /state/.keep && chown -R node:node /state
 COPY --chown=node:node control.mjs /control.mjs
 USER node
@@ -65,6 +71,10 @@ if "$drill"; then
   cp "$repo/runtime/auth.mjs" runtime/runtime/
   cp "$repo/test/fixtures/baileys.mjs" runtime/bot/baileys.mjs
   printf '%s\n' 'COPY --chown=node:node runtime/ /runtime/' 'COPY --chown=node:node bot/ /bot/' >> runtime/Dockerfile
+fi
+if "$performance"; then
+  printf '%s\n' 'console.log(JSON.stringify({state:"unpaired"}))' > runtime/control.mjs
+  sed -i 's/--interval=1s/--interval=10s/' runtime/Dockerfile
 fi
 image=$(docker build -q -t "$project:runtime" runtime)
 [[ $image =~ ^sha256:[a-f0-9]{64}$ ]]
@@ -108,6 +118,30 @@ services:
       ZCLOUD_AUTH_ORIGIN: https://qa.example.test
       DATABASE_URL: postgresql://qa@postgres:5432/qa
 YAML
+if "$performance"; then
+  # Reuse the disposable worker stack. No host ports or provider credentials.
+  tar -C "$repo" --exclude=node_modules --exclude=.next --exclude='.env*' -cf - apps/web | tar -C build -xf -
+  cp "$repo/infra/Caddyfile" .
+  cp "$repo/test/fixtures/performance.yml" .
+  compose+=(-f performance.yml)
+fi
+if [[ ${1:-} == --crash ]]; then
+  mkdir qa
+  cp "$repo/test/fixtures/midtrans.mjs" qa/
+  chmod 755 qa
+  chmod 644 qa/midtrans.mjs
+  printf 'ZCLOUD_MIDTRANS_SERVER_KEY=%s\n' "$(openssl rand -hex 24)" >> .env
+  cat > crash.yml <<'YAML'
+services:
+  api:
+    command: ["node", "--import", "/qa/midtrans.mjs", "apps/api/dist/server.js"]
+    volumes: ["./qa:/qa:ro"]
+    environment:
+      ZCLOUD_MIDTRANS_SERVER_KEY: ${ZCLOUD_MIDTRANS_SERVER_KEY}
+      ZCLOUD_MIDTRANS_PRODUCTION: "false"
+YAML
+  compose+=(-f crash.yml)
+fi
 sql() { "${compose[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -U qa -At "$@"; }
 agent() { "${compose[@]}" exec -T agent node --disable-warning=ExperimentalWarning engine/cli.mjs "$@"; }
 "${compose[@]}" build
@@ -128,7 +162,22 @@ PY
 if "$drill"; then agent node set drill --cpu-milli 750 --memory-mib 1024 >/dev/null; fi
 scope=$(agent node scope)
 [[ $scope =~ ^[a-f0-9]{32}$ ]]
-"${compose[@]}" run --rm --no-deps -T api sh -ec 'pnpm db:migrate && pnpm db:seed' >/dev/null
+"${compose[@]}" run --rm --no-deps -T api sh apps/api/deploy-db.sh --seed >/dev/null
+if "$performance"; then
+  agent node set qa --cpu-milli 2000 --memory-mib 2048 >/dev/null
+  "${compose[@]}" up -d api web proxy
+  python3 -IB "$repo/test/performance.py" "$project" "$scope" "$1"
+  exit 0
+fi
+if [[ ${1:-} == --billing ]]; then
+  agent node set qa --cpu-milli 1000 --memory-mib 1024 >/dev/null
+  "${compose[@]}" run --rm --no-deps -T -w /app/apps/api api node --input-type=module < "$repo/test/fixtures/billing-race.mjs"
+  exit 0
+fi
+if [[ ${1:-} == --crash ]]; then
+  source "$repo/test/fixtures/crash-worker.sh"
+  exit 0
+fi
 sql <<'SQL'
 INSERT INTO users (id,name,email,"passwordHash","updatedAt") VALUES ('buyer','QA','buyer@example.test','disabled',now());
 INSERT INTO orders (id,"userId","planId",status,"amountIDR","idempotencyKey","updatedAt")

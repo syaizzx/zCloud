@@ -44,7 +44,21 @@ Sistem menyimpan status pengiriman di PostgreSQL dan mencoba lagi setelah sepulu
 
 Jika Snap belum terbuka, tunggu 15 detik lalu coba lagi dari invoice yang sama. Sistem menggunakan kembali URL yang sudah tersimpan. Jika URL gagal disimpan, percobaan berikutnya dapat menggunakan ID transaksi Midtrans baru untuk invoice yang sama. Jangan membuat pesanan kedua.
 
-Invoice baru menahan kapasitas CPU dan RAM hingga 30 menit. Batas bayar upgrade tidak melewati akhir masa aktif. Upgrade bot aktif hanya memerlukan selisih kapasitas. Invoice yang sudah dibayar tetap menahan kapasitas selama proses aktivasi. Jika agent sementara tidak tersedia, sistem mencoba kembali setiap 15 detik dengan identitas bot yang sama. Setelah 10 kegagalan, operator perlu meninjau aktivasi. Cek status invoice sebelum memesan ulang.
+Invoice baru menahan kapasitas CPU, RAM dan disk hingga 30 menit. Batas bayar upgrade tidak melewati akhir masa aktif. Upgrade bot aktif hanya memerlukan selisih kapasitas. Invoice yang sudah dibayar tetap menahan kapasitas selama proses aktivasi. Jika agent sementara tidak tersedia, sistem mencoba kembali setiap 15 detik dengan identitas bot yang sama. Setelah 10 kegagalan, operator perlu meninjau aktivasi. Cek status invoice sebelum memesan ulang.
+
+### Jika notifikasi Midtrans terlambat
+
+Saat API mulai dan setiap menit sesudahnya, zCloud memeriksa hingga sepuluh transaksi Midtrans. Jika kedua antrean penuh, delapan pemeriksaan dipakai untuk pembayaran `PENDING` dan dua untuk pembayaran `EXPIRED` atau `FAILED`. Tiap antrean memprioritaskan transaksi yang paling lama belum diperbarui dan dapat memakai sisa jatah antrean lain.
+
+Pembayaran `EXPIRED` atau `FAILED` dapat diperiksa lagi setelah 15 menit sejak pembaruan terakhir hingga 24 jam setelah jatuh tempo invoice. Jika ada selisih di luar periode ini, cocokkan nomor transaksi dan nominal dengan catatan Midtrans sebelum mengambil tindakan.
+
+Jika Midtrans mengonfirmasi pembayaran setelah reservasi dilepas, pesanan masuk `REFUND_PENDING`. Kapasitas yang sudah dilepas tetap tersedia untuk pembeli lain. Grafik **Pembayaran tercatat** menghitung pembayaran `SETTLED` berdasarkan tanggal pembayaran dalam WIB, termasuk transaksi yang menunggu refund. Setelah operator mencatat refund selesai, transaksi tersebut keluar dari total hari pembayarannya. Simpan bukti pengembalian dana dari penyedia pembayaran sebelum menandai refund selesai di panel.
+
+### Aktivasi tertunda setelah pembayaran
+
+Di **Panel Admin → Pengajuan pelanggan**, cocokkan invoice dan periksa node. Setelah gangguan teratasi, pilih **Coba aktivasi lagi** dan konfirmasi dengan kata sandi serta kode authenticator baru. Bot yang sudah dibuat sebelum API berhenti dapat dipakai kembali dengan identitas dan volume yang sama. Jangan membuat pesanan pengganti atau menghapus sesi untuk mengatasi aktivasi tertunda.
+
+Saat operator memilih **Ajukan refund** untuk pembelian baru yang gagal diaktifkan, API memeriksa reservasi engine, container, volume dan jaringan Docker. Jika alokasi masih ada, pengajuan ditolak agar bot tidak kehilangan kaitan dengan pembayaran. Jika agent tidak menjawab atau versinya belum mendukung pemeriksaan, pulihkan akses dan pastikan API serta agent sudah diperbarui bersama. Jika operator lain sudah mengulangi aktivasi, muat ulang antrean. Untuk perpanjangan dan upgrade, periksa kondisi layanan lama secara terpisah.
 
 Jika node menolak alokasi karena penuh setelah pembayaran atau Midtrans baru mengonfirmasi setelah batas bayar, transaksi masuk antrean **Pengembalian dana menunggu operator**. Operator harus memeriksa transaksi di Midtrans dan memproses pengembalian dana. Status antrean tidak berarti dana sudah dikembalikan.
 

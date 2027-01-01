@@ -7,6 +7,37 @@ permissions:
   contents: read
 
 jobs:
+  security:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan Git history and tracked files with redaction
+        run: bash test/scan.sh secrets
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - run: corepack enable
+      - name: Audit workspace dependencies
+        run: pnpm audit
+      - name: Audit runtime dependencies
+        run: npm --prefix runtime audit --package-lock-only
+      - name: Audit example bot dependencies
+        run: npm --prefix bot audit --package-lock-only
+
+  images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build and scan Docker images with Trivy
+        run: bash test/scan.sh images
+
   test:
     runs-on: ubuntu-latest
     services:
@@ -36,19 +67,22 @@ jobs:
       - run: pnpm lint
       - run: pnpm build
       - run: pnpm typecheck
-      - run: pnpm test
+      - name: Run all Node tests and report API coverage
+        run: pnpm test:coverage
       - run: |
           bash -n install.sh
           bash -n backup.sh
           bash -n restore.sh
           bash -n doctor.sh
           bash -n test/monitor-docker.sh
+          bash -n test/fixtures/crash-worker.sh
       - run: sudo apt-get update -qq && sudo apt-get install -y age xfsprogs openssh-client
       - run: systemd-analyze verify infra/systemd/zcloud-backup* infra/systemd/zcloud-monitor.*
       - run: python3 -IB test/restore.py
       - run: python3 -IB test/doctor.py
       - run: sudo bash test/doctor-firewall.sh
       - run: python3 -IB test/monitor.py
+      - run: python3 -IB test/performance-checks.py
       - name: Verify readiness, local metrics and recovery alerts on an isolated stack
         timeout-minutes: 10
         run: sudo bash test/monitor-docker.sh
@@ -67,6 +101,12 @@ jobs:
       - name: Verify provisioning backup, SFTP recovery and isolated XFS recovery
         timeout-minutes: 15
         run: sudo bash test/restore-docker.sh
+      - name: Check settlement and provisioning recovery after API crashes
+        timeout-minutes: 12
+        run: sudo bash test/backup-worker.sh --crash
+      - name: Verify concurrent billing and reconciliation in isolated Docker
+        timeout-minutes: 10
+        run: sudo bash test/backup-worker.sh --billing
       - run: POSTGRES_PASSWORD=fixture docker compose -f compose.yml -f compose.https.yml config --quiet
 
   whatsapp-session:

@@ -1,0 +1,36 @@
+x-limits: &limits
+  cpus: 0.50
+  mem_limit: 512m
+  logging:
+    driver: json-file
+    options:
+      max-size: 5m
+      max-file: "2"
+
+services:
+  postgres:
+    <<: *limits
+    healthcheck:
+      interval: 10s
+      start_period: 15s
+      start_interval: 1s
+  api:
+    <<: *limits
+  agent:
+    <<: *limits
+  web:
+    <<: *limits
+    build:
+      context: ./build
+      dockerfile: apps/web/Dockerfile
+    environment:
+      NEXT_TELEMETRY_DISABLED: "1"
+  proxy:
+    <<: *limits
+    mem_limit: 128m
+    build:
+      context: ./build/engine
+      dockerfile: Dockerfile.proxy
+    environment:
+      ZCLOUD_SITE: ":80"
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro"]

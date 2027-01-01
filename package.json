@@ -16,7 +16,8 @@
     "db:push": "pnpm --filter @zcloud/database db:push",
     "db:migrate": "pnpm --filter @zcloud/database db:migrate",
     "db:seed": "pnpm --filter @zcloud/database db:seed",
-    "lint": "oxlint apps/api/src apps/web/src runtime engine test"
+    "lint": "oxlint apps/api/src apps/web/src runtime engine test",
+    "test:coverage": "node --import tsx --experimental-test-coverage --test-coverage-include='apps/api/dist/lib/*.js' --test-coverage-include='engine/*.mjs' --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./test/coverage.mjs --test-reporter-destination=stdout --test test/*.test.mjs"
   },
   "devDependencies": {
     "oxlint": "1.32.0",

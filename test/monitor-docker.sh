@@ -37,7 +37,7 @@ services:
       interval: 1s
       retries: 40
   agent:
-    image: node:24.13.0-alpine
+    image: node:24.24.0-alpine
     network_mode: none
     working_dir: /app
     command: ["sh", "engine/start-agent.sh"]
@@ -61,7 +61,7 @@ YAML
 export QA_REPO=$repo QA_KEY=$(openssl rand -hex 32)
 "${compose[@]}" build api
 "${compose[@]}" up -d --wait postgres agent
-"${compose[@]}" run --rm --no-deps -T api pnpm db:migrate >/dev/null
+"${compose[@]}" run --rm --no-deps -T api sh apps/api/deploy-db.sh >/dev/null
 sql() { "${compose[@]}" exec -T postgres psql -U postgres -Atq -v ON_ERROR_STOP=1 -c "$1"; }
 # Hold the actual worker lease beyond its 120 s grace period. This is a fresh QA database.
 sql "SET application_name = 'qa-holder'; SELECT pg_advisory_lock(560083,1); SELECT pg_sleep(240)" >/dev/null 2>&1 &
@@ -109,7 +109,7 @@ monitor 0
 monitor 1 768
 monitor 0
 echo "PASS missing backup and low disk threshold with recovery"
-docker run --rm --network "${project}_default" node:24.13.0-alpine node -e '
+docker run --rm --network "${project}_default" node:24.24.0-alpine node -e '
   fetch("http://api:4000/internal/metrics", {headers: {"X-Forwarded-For":"127.0.0.1","X-ZCloud-Client-IP":"127.0.0.1"}})
     .then(r=>{if(r.status!==404)process.exitCode=1})'
 echo "PASS initial probes and denial from a separate container"

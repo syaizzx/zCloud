@@ -18,7 +18,7 @@ cleanup() {
 trap cleanup EXIT
 # Only stdin/stdout via docker exec. No published ports or access to an SSH service on the VPS.
 docker build -q -t "$image" - >/dev/null <<'IMAGE'
-FROM node:24.13.0-alpine
+FROM node:24.24.0-alpine
 RUN apk add --no-cache openssh-server openssh-sftp-server && adduser -D vault \
  && echo "vault:$(head -c 32 /dev/urandom | base64)" | chpasswd
 IMAGE

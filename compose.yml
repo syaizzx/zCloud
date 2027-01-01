@@ -1,6 +1,8 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    build:
+      context: ./engine
+      dockerfile: Dockerfile.postgres
     restart: unless-stopped
     init: true
     security_opt: [no-new-privileges:true]
@@ -127,7 +129,9 @@ services:
       start_period: 30s
 
   proxy:
-    image: caddy:2.10.2-alpine
+    build:
+      context: ./engine
+      dockerfile: Dockerfile.proxy
     restart: unless-stopped
     depends_on:
       api:

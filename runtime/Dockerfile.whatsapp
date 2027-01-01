@@ -1,9 +1,10 @@
-FROM node:24.13.0-alpine
+FROM node:24.24.0-alpine
 WORKDIR /app
 COPY runtime/package.json runtime/package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund && npm cache clean --force
 COPY bot/package.json bot/package-lock.json ./bot/
 RUN npm --prefix bot ci --omit=dev --ignore-scripts --no-audit --no-fund && npm cache clean --force
+RUN apk upgrade --no-cache && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 COPY bot/baileys.mjs ./bot/
 COPY bot/ ./bot/
 COPY runtime/auth.mjs runtime/control.mjs runtime/whatsapp.mjs ./runtime/

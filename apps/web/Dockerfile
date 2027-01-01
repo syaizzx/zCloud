@@ -1,4 +1,4 @@
-FROM node:24.13.0-alpine AS build
+FROM node:24.24.0-alpine AS build
 WORKDIR /app
 RUN corepack enable
 COPY pnpm-workspace.yaml pnpm-lock.yaml package.json tsconfig.base.json ./
@@ -7,7 +7,8 @@ RUN pnpm install --frozen-lockfile --ignore-scripts --filter @zcloud/web...
 COPY apps/web/ ./apps/web/
 RUN pnpm --filter @zcloud/web build
 
-FROM node:24.13.0-alpine
+FROM node:24.24.0-alpine
+RUN apk upgrade --no-cache && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=3000

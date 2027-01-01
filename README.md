@@ -59,6 +59,8 @@ Pada mode domain, Caddy menangani HTTPS. Web menampilkan panel, API mengelola ak
 
 ## Instalasi
 
+Build pertama memerlukan akses ke registry Docker, npm, paket sistem, serta proxy dan basis data checksum modul Go. Compose membangun image dari PostgreSQL 16 Alpine dan mengompilasi ulang utilitas `gosu` dengan Go di tahap build terpisah. Go tidak perlu dipasang di VPS. Sebelum memperbarui instalasi, buat backup dan baca [pemeriksaan keamanan CI](CONTRIBUTING.md#audit-dependensi-rahasia-dan-image).
+
 Untuk membuka panel dari HP, siapkan domain yang mengarah ke IP VPS dan buka port TCP 80 dan 443.
 
 ```bash

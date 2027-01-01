@@ -64,9 +64,14 @@ function issueOf(error: unknown) {
   return 'runtime';
 }
 
-async function provisionInstance(id: string, plan: string, cpu: number, memory: number, storage: number) {
+export function provisioningTarget(id: string) {
   const engineIdentity = createHash('sha256').update(id).digest('hex').slice(0, 32);
   const engineId = `order-${engineIdentity.slice(0, 26)}`;
+  return { engineId, engineIdentity };
+}
+
+async function provisionInstance(id: string, plan: string, cpu: number, memory: number, storage: number) {
+  const { engineId, engineIdentity } = provisioningTarget(id);
   const instance = await agent<{ identity: string; observed: { status: string; health: string | null } }>(
     'provision', { engineId, engineIdentity }, { plan, cpu, memory, storage },
   );

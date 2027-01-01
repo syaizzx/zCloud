@@ -189,13 +189,13 @@ export default function OperatorPanel() {
           <section className="zc-card p-4 sm:p-5">
             <div className="mb-4 flex items-center gap-2"><Server className="h-4 w-4 text-[#1948c8]" /><h2 className="font-semibold">Instance pelanggan</h2></div>
             {inventory?.assigned.length ? <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
+              <table className="zc-responsive-table w-full text-left text-sm">
                 <thead className="border-b border-slate-200 text-xs text-slate-600"><tr><th className="pb-2 pr-3">Instance</th><th className="pb-2 pr-3">Pemilik</th><th className="pb-2">Target daya</th></tr></thead>
                 <tbody>
                   {inventory.assigned.map(item => <tr key={item.id} className="border-b border-slate-100 last:border-0">
-                    <td className="py-3 pr-3"><strong className="block">{item.name}</strong><small className="font-mono-code text-slate-500">{item.engineId}</small></td>
-                    <td className="py-3 pr-3"><span className="block">{item.owner.name}</span><small className="break-all text-slate-500">{item.owner.email}</small></td>
-                    <td className="py-3"><StatusBadge label={item.desired === 'running' ? 'Berjalan' : item.desired === 'stopped' ? 'Berhenti' : 'Tidak tersedia'} tone={item.desired === 'running' ? 'ok' : 'mute'} /></td>
+                    <td data-label="Instance" className="py-3 pr-3 [overflow-wrap:anywhere]"><strong className="block">{item.name}</strong><small className="font-mono-code text-slate-500">{item.engineId}</small></td>
+                    <td data-label="Pemilik" className="py-3 pr-3 [overflow-wrap:anywhere]"><span className="block">{item.owner.name}</span><small className="break-all text-slate-500">{item.owner.email}</small></td>
+                    <td data-label="Target daya" className="py-3"><StatusBadge label={item.desired === 'running' ? 'Berjalan' : item.desired === 'stopped' ? 'Berhenti' : 'Tidak tersedia'} tone={item.desired === 'running' ? 'ok' : 'mute'} /></td>
                   </tr>)}
                 </tbody>
               </table>

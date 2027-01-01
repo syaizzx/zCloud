@@ -24,6 +24,7 @@ const help = `zCloud node engine (akses operator Docker)
   node backup
   node scope
   instance create ID --plan ID [--runtime whatsapp|smoke]
+  instance allocation ID
   instance prepare-storage ID
   instance list
   instance status|stats|logs|start|stop|restart ID
@@ -313,6 +314,18 @@ async function main(argv) {
         const observed = applyDesired(node, { ...row, parked }, secret);
         return { ...row, parked, observed };
       }));
+    }
+    if (group === 'instance' && action === 'allocation') {
+      const { identifier } = args(raw);
+      const node = getNode(db);
+      requireNodeEngine(node);
+      // A reservation can exist without a container, or Docker cleanup can be incomplete.
+      const { filters } = resources(node, { id: identifier });
+      const allocated = Boolean(db.prepare('SELECT 1 FROM instances WHERE id = ?').get(identifier)
+        || docker(['container', 'ls', '--all', '--quiet', ...filters])
+        || docker(['volume', 'ls', '--quiet', ...filters])
+        || docker(['network', 'ls', '--quiet', ...filters]));
+      return show({ allocated });
     }
     if (group === 'instance' && action === 'list' && !raw.length) {
       return show(db.prepare('SELECT * FROM instances ORDER BY id').all());

@@ -159,14 +159,26 @@ export function registerCheckout(app: FastifyInstance, wakeProvisioning: () => v
       await expireOverdue();
       const config = await readMidtrans();
       if (!config) return;
-      const payments = await prisma.payment.findMany({
-        where: { provider: 'midtrans', OR: [
-          { status: 'PENDING' },
-          { status: 'EXPIRED', invoice: { dueAt: { gt: new Date(Date.now() - 86_400_000) } },
-            updatedAt: { lt: new Date(Date.now() - 15 * 60_000) } },
-        ] },
-        include: { invoice: { select: { orderId: true } } }, orderBy: { updatedAt: 'asc' }, take: 10,
+      // Keep live reservations moving even when many old orders need a recheck.
+      // Reserve two checks for late settlements and share unused slots both ways.
+      const batchSize = 10;
+      const oldestFirst = {
+        include: { invoice: { select: { orderId: true } } }, orderBy: { updatedAt: 'asc' },
+      } as const;
+      const pending = await prisma.payment.findMany({
+        ...oldestFirst, where: { provider: 'midtrans', status: 'PENDING' }, take: batchSize,
       });
+      const now = Date.now();
+      const late = await prisma.payment.findMany({
+        ...oldestFirst,
+        where: {
+          provider: 'midtrans', status: { in: ['EXPIRED', 'FAILED'] },
+          invoice: { dueAt: { gt: new Date(now - 86_400_000) } },
+          updatedAt: { lt: new Date(now - 15 * 60_000) },
+        },
+        take: Math.max(2, batchSize - pending.length),
+      });
+      const payments = [...pending.slice(0, batchSize - late.length), ...late];
       for (const payment of payments) {
         if (closed) break;
         try {

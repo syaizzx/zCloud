@@ -9,7 +9,7 @@ const cli = fileURLToPath(new URL('./cli.mjs', import.meta.url));
 const socket = process.env.ZCLOUD_AGENT_SOCKET ?? '/var/lib/zcloud-agent/agent.sock';
 const idPattern = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const identityPattern = /^[a-f0-9]{32}$/;
-const actions = new Set(['status', 'stats', 'logs', 'start', 'stop', 'restart', 'pair', 'pairing', 'cancel-pairing', 'whatsapp-status', 'park', 'resume', 'purge']);
+const actions = new Set(['allocation', 'status', 'stats', 'logs', 'start', 'stop', 'restart', 'pair', 'pairing', 'cancel-pairing', 'whatsapp-status', 'park', 'resume', 'purge']);
 
 function requestArgs(input) {
   if (input.action === 'capacity') return ['node', 'status'];

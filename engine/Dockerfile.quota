@@ -1,10 +1,10 @@
-FROM debian:bookworm-slim AS build
-RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev linux-libc-dev
+FROM alpine:3.25 AS build
+RUN apk add --no-cache gcc musl-dev linux-headers
 COPY project-quota.c /src/project-quota.c
 RUN cc -std=gnu11 -O2 -Wall -Wextra -Werror -o /project-quota /src/project-quota.c
 
-FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends xfsprogs && rm -rf /var/lib/apt/lists/*
+FROM alpine:3.25
+RUN apk upgrade --no-cache && apk add --no-cache coreutils xfsprogs-extra && command -v xfs_io
 COPY --from=build /project-quota /usr/local/bin/project-quota
 COPY quota.sh /quota.sh
 ENTRYPOINT ["/bin/sh", "/quota.sh"]
